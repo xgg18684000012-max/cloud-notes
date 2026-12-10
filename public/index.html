@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="云端备忘录" />
+  <meta name="theme-color" content="#000000" />
+  <title>云端备忘录</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css?v=2" />
+</head>
+<body>
+  <!-- 密码锁屏（仅云端开启密码时显示） -->
+  <div id="authGate" class="auth-gate hidden">
+    <div class="auth-card">
+      <div class="auth-icon">🔒</div>
+      <h2>云端备忘录</h2>
+      <p>请输入您的专属访问口令</p>
+      <input id="authPasswordInput" type="password" placeholder="输入访问口令" autocomplete="current-password" />
+      <button id="authSubmitBtn" class="btn-accent" type="button">解锁进入</button>
+      <div id="authError" class="auth-error hidden">口令不正确，请重试</div>
+    </div>
+  </div>
+
+  <!-- 拖拽导入提示遮罩 -->
+  <div id="dropOverlay" class="drop-overlay hidden">
+    <div class="drop-box">
+      <div class="drop-icon">📥</div>
+      <div class="drop-title">松开鼠标即可导入备忘录</div>
+      <div class="drop-sub">支持一次拖入多个 .txt / .md 文件，自动归类到当前文件夹并云端同步</div>
+    </div>
+  </div>
+
+  <div id="appShell" class="app-shell view-list">
+    <!-- 左栏：文件夹侧边栏 -->
+    <aside id="sidebarPane" class="pane sidebar-pane" aria-label="文件夹">
+      <div class="pane-header">
+        <span class="brand-title">📁 文件夹</span>
+        <button id="closeSidebarMobileBtn" class="icon-btn mobile-only" type="button" title="关闭">✕</button>
+      </div>
+
+      <nav id="folderList" class="folder-list"></nav>
+
+      <div class="sidebar-footer">
+        <button id="newFolderBtn" class="text-action-btn" type="button">＋ 新建文件夹</button>
+        <div class="sidebar-tools">
+          <button id="vocabBookBtn" class="icon-pill" type="button" title="单词复习本">
+            <span>📖</span>
+            <span id="vocabCount">0</span>
+          </button>
+          <button id="exportAllBtn" class="icon-btn" type="button" title="打包导出全部 (.zip)">📦</button>
+          <button id="themeToggleBtn" class="icon-btn" type="button" title="切换深浅模式">🌗</button>
+        </div>
+      </div>
+    </aside>
+
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- 中栏：备忘录列表 -->
+    <section id="listPane" class="pane list-pane" aria-label="备忘录列表">
+      <div class="pane-header">
+        <div class="header-left">
+          <button id="openSidebarMobileBtn" class="icon-btn mobile-only" type="button" title="文件夹">☰</button>
+          <h1 id="currentFolderName" class="folder-heading">全部备忘录</h1>
+        </div>
+        <div class="header-actions">
+          <button id="importFilesBtn" class="icon-btn" type="button" title="导入 .txt / .md">📥</button>
+          <input id="importFileInput" type="file" accept=".txt,.md,text/plain,text/markdown" multiple hidden />
+          <button id="newNoteBtn" class="icon-btn accent-icon-btn" type="button" title="新建备忘录">＋</button>
+        </div>
+      </div>
+
+      <div class="search-wrap">
+        <input id="searchInput" type="search" placeholder="搜索所有备忘录..." autocomplete="off" />
+      </div>
+
+      <div id="syncBar" class="sync-bar">
+        <span id="syncDot" class="sync-dot synced"></span>
+        <span id="syncStatusText">本地预览已就绪</span>
+        <span id="noteCountText" class="note-count">0 条</span>
+      </div>
+
+      <div id="noteList" class="note-list"></div>
+    </section>
+
+    <!-- 右栏：编辑 / 查词区 -->
+    <main id="editorPane" class="pane editor-pane" aria-label="编辑区">
+      <div class="editor-toolbar">
+        <div class="toolbar-left">
+          <button id="backToListBtn" class="back-btn mobile-only" type="button">‹ 备忘录</button>
+          <button id="toggleFoldersBtn" class="icon-btn desktop-only" type="button" title="隐藏 / 显示左侧文件夹栏">◧</button>
+          <button id="toggleFocusBtn" class="icon-btn desktop-only" type="button" title="隐藏左侧两栏（专注编辑）">⛶</button>
+          <button id="toggleTodoBtn" class="icon-btn" type="button" title="当前行切换圆圈待办">⭕</button>
+          <button id="clearDoneBtn" class="icon-btn" type="button" title="清除本篇已完成项">🧹</button>
+        </div>
+
+        <div class="toolbar-right">
+          <button id="pinNoteBtn" class="icon-btn" type="button" title="置顶 / 取消置顶">📌</button>
+          <button id="fontSizeBtn" class="icon-btn" type="button" title="切换字号">Aa</button>
+          <button id="exportNoteBtn" class="icon-btn" type="button" title="导出本条为 .txt">📤</button>
+          <button id="deleteNoteBtn" class="icon-btn" type="button" title="删除到最近删除">🗑</button>
+          <button id="restoreNoteBtn" class="pill-btn hidden" type="button">↩ 恢复</button>
+        </div>
+      </div>
+
+      <div id="editorEmptyState" class="editor-empty">
+        <div class="editor-empty-icon">📝</div>
+        <p>选择一条备忘录，或点击上方 <strong>＋</strong> 新建</p>
+        <p class="editor-empty-sub">提示：电脑上可将坚果云 / iCloud 里的多个 .txt 文件直接拖进窗口批量导入</p>
+      </div>
+
+      <div id="editorContainer" class="editor-container hidden">
+        <div id="noteMetaLine" class="note-meta-line"></div>
+        <!-- 交互式纯文本 + 圆圈待办编辑器（编辑模式） -->
+        <div id="linesEditor" class="lines-editor"></div>
+        <!-- 英文点选查词视图（查词模式） -->
+        <div id="lookupReader" class="lookup-reader hidden"></div>
+      </div>
+
+      <!-- 手机端底部快捷条 -->
+      <div id="mobileEditorBar" class="mobile-editor-bar mobile-only hidden">
+        <button id="mobileTodoBtn" class="mobile-bar-btn" type="button">⭕ 待办</button>
+        <button id="mobileEditBtn" class="mobile-bar-btn" type="button">✏️ 编辑</button>
+        <button id="mobileVocabBtn" class="mobile-bar-btn" type="button">📚 单词本</button>
+        <button id="mobileDoneBtn" class="mobile-bar-btn accent-text" type="button">完成</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- 弹窗遮罩 -->
+  <div id="modalBackdrop" class="modal-backdrop hidden"></div>
+
+  <!-- 1. 居中查词弹窗（支持递归点击解析内单词 + 返回轨迹） -->
+  <section id="wordModal" class="center-modal hidden" aria-label="单词解析">
+    <div id="wordHistoryBar" class="word-history-bar hidden">
+      <button id="wordBackBtn" class="word-back-btn" type="button">← 返回</button>
+      <div id="wordBreadcrumb" class="word-breadcrumb"></div>
+    </div>
+    <div class="modal-header">
+      <div class="word-title-wrap">
+        <button id="wordSpeakBtn" class="word-speak-title" type="button">
+          <span id="modalWord">word</span> 🔊
+        </button>
+        <span id="modalPhonetic" class="word-phonetic"></span>
+        <span id="modalSource" class="word-source"></span>
+      </div>
+      <button id="closeWordModalBtn" class="modal-close" type="button">✕</button>
+    </div>
+    <div class="modal-scroll-body">
+      <div id="modalMeanings" class="modal-meanings">正在查询有道词典...</div>
+      <div id="modalExamples" class="modal-examples"></div>
+      <div class="modal-tip">💡 提示：点击上方释义或例句中的任意英文单词，可继续弹出新解析</div>
+    </div>
+  </section>
+
+  <!-- 2. 单词复习本弹窗 -->
+  <section id="vocabModal" class="center-modal tall-modal hidden" aria-label="单词复习本">
+    <div class="modal-header">
+      <div>
+        <h3>📖 云端单词复习本</h3>
+        <p class="modal-sub">查过的词自动缓存同步，点击单词可听发音或继续深查</p>
+      </div>
+      <button id="closeVocabModalBtn" class="modal-close" type="button">✕</button>
+    </div>
+    <div id="vocabModalList" class="modal-scroll-body vocab-list"></div>
+  </section>
+
+  <script src="app.js?v=2"></script>
+</body>
+</html>
