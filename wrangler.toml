@@ -1,9 +1,0 @@
-name = "cloud-notes"
-pages_build_output_dir = "public"
-compatibility_date = "2025-01-01"
-
-# 在 Cloudflare Pages 后台绑定名为 DB 的 D1 数据库即可生效
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "cloud-notes-db"
-# database_id = "在此填入您的 D1 Database ID"
