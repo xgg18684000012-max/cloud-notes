@@ -373,7 +373,10 @@ Consistency matters more than perfection when building a daily habit.`;
       for (const [k, rv] of Object.entries(remote.vocab)) {
         const lv = state.vocab[k];
         if (!lv || (rv.updatedAt || 0) > (lv.updatedAt || 0)) {
-          state.vocab[k] = rv;
+          state.vocab[k] = {
+            ...rv,
+            createdAt: rv.createdAt || lv?.createdAt || rv.updatedAt || Date.now(),
+          };
           changed = true;
         }
       }
@@ -871,6 +874,9 @@ Consistency matters more than perfection when building a daily habit.`;
     } catch (_) {}
   }
 
+  let returnToVocabOnWordClose = false;
+  let savedVocabScrollTop = 0;
+
   function openModal(modalEl) {
     wordModal.classList.add('hidden');
     vocabModal.classList.add('hidden');
@@ -879,9 +885,20 @@ Consistency matters more than perfection when building a daily habit.`;
   }
 
   function closeAllModals() {
+    returnToVocabOnWordClose = false;
+    savedVocabScrollTop = 0;
     modalBackdrop.classList.add('hidden');
     wordModal.classList.add('hidden');
     vocabModal.classList.add('hidden');
+  }
+
+  function closeWordModal() {
+    if (returnToVocabOnWordClose) {
+      returnToVocabOnWordClose = false;
+      openVocabModal(true);
+      return;
+    }
+    closeAllModals();
   }
 
   function renderWordBreadcrumb() {
@@ -907,6 +924,11 @@ Consistency matters more than perfection when building a daily habit.`;
       state.wordStack = [clean];
     }
 
+    if (!vocabModal.classList.contains('hidden')) {
+      returnToVocabOnWordClose = true;
+      savedVocabScrollTop = vocabModalList.scrollTop;
+    }
+
     speakEnglishWord(clean);
     renderWordBreadcrumb();
     modalWord.textContent = clean;
@@ -919,6 +941,7 @@ Consistency matters more than perfection when building a daily habit.`;
     // 1. 先查本地缓存词库（零等待、不重复请求网易）
     const cached = state.vocab[key];
     if (cached) {
+      if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
       cached.queryCount = (cached.queryCount || 1) + 1;
       cached.updatedAt = Date.now();
       renderWordResult(cached, '本地词库');
@@ -932,13 +955,15 @@ Consistency matters more than perfection when building a daily habit.`;
       const data = await resp.json();
       if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() !== key) return;
       if (data && data.entry) {
+        const now = Date.now();
         const entry = {
           word: data.entry.word || clean,
           phonetic: data.entry.phonetic || '',
           meanings: Array.isArray(data.entry.meanings) ? data.entry.meanings : ['暂无中文释义'],
           examples: Array.isArray(data.entry.examples) ? data.entry.examples.slice(0, 2) : [],
           queryCount: 1,
-          updatedAt: Date.now(),
+          createdAt: now,
+          updatedAt: now,
         };
         state.vocab[key] = entry;
         vocabCount.textContent = String(Object.keys(state.vocab).length);
@@ -979,8 +1004,11 @@ Consistency matters more than perfection when building a daily habit.`;
     }
   }
 
-  function openVocabModal() {
-    const entries = Object.values(state.vocab).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  function openVocabModal(preserveScroll = false) {
+    returnToVocabOnWordClose = false;
+    const entries = Object.values(state.vocab).sort(
+      (a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0)
+    );
     vocabModalList.innerHTML = '';
     if (entries.length === 0) {
       vocabModalList.innerHTML = '<div class="list-empty">暂无缓存单词。切换「📖 查词」点击英文单词即可自动收录。</div>';
@@ -1016,6 +1044,7 @@ Consistency matters more than perfection when building a daily habit.`;
       }
     }
     openModal(vocabModal);
+    vocabModalList.scrollTop = preserveScroll ? savedVocabScrollTop : 0;
   }
 
   // ---------------- 笔记与文件夹操作 ----------------
@@ -1386,8 +1415,8 @@ Consistency matters more than perfection when building a daily habit.`;
     applyTheme(curr === 'dark' ? 'light' : 'dark');
   });
 
-  vocabBookBtn.addEventListener('click', openVocabModal);
-  mobileVocabBtn.addEventListener('click', openVocabModal);
+  vocabBookBtn.addEventListener('click', () => openVocabModal(false));
+  mobileVocabBtn.addEventListener('click', () => openVocabModal(false));
 
   // 手机阅读态：单击英文单词直接查词；单击中文/空白处立刻进入键盘编辑
   lookupReader.addEventListener('click', (e) => {
@@ -1429,8 +1458,14 @@ Consistency matters more than perfection when building a daily habit.`;
     if (top) speakEnglishWord(top);
   });
 
-  modalBackdrop.addEventListener('click', closeAllModals);
-  closeWordModalBtn.addEventListener('click', closeAllModals);
+  modalBackdrop.addEventListener('click', () => {
+    if (!wordModal.classList.contains('hidden')) {
+      closeWordModal();
+    } else {
+      closeAllModals();
+    }
+  });
+  closeWordModalBtn.addEventListener('click', closeWordModal);
   closeVocabModalBtn.addEventListener('click', closeAllModals);
 
   // 拖拽多个 .txt / .md 批量导入
