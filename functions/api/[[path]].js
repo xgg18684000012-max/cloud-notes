@@ -31,6 +31,7 @@ async function ensureSchema(db) {
       word_key TEXT PRIMARY KEY, word TEXT NOT NULL, phonetic TEXT NOT NULL DEFAULT '',
       meanings_json TEXT NOT NULL DEFAULT '[]', examples_json TEXT NOT NULL DEFAULT '[]',
       phrases_json TEXT NOT NULL DEFAULT '[]', word_forms_json TEXT NOT NULL DEFAULT '[]',
+      ai_json TEXT NOT NULL DEFAULT '',
       full_fetched INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0,
       query_count INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL
     )`),
@@ -39,6 +40,7 @@ async function ensureSchema(db) {
   const migrations = [
     "ALTER TABLE vocab ADD COLUMN phrases_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE vocab ADD COLUMN word_forms_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE vocab ADD COLUMN ai_json TEXT NOT NULL DEFAULT ''",
     'ALTER TABLE vocab ADD COLUMN full_fetched INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE vocab ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0',
   ];
@@ -53,7 +55,7 @@ async function readAllFromDB(db) {
   const [foldersRes, notesRes, vocabRes] = await Promise.all([
     db.prepare('SELECT id, name, updated_at FROM folders').all(),
     db.prepare('SELECT id, folder_id, content, pinned, deleted, created_at, updated_at FROM notes').all(),
-    db.prepare('SELECT word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, full_fetched, created_at, query_count, updated_at FROM vocab').all(),
+    db.prepare('SELECT word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, ai_json, full_fetched, created_at, query_count, updated_at FROM vocab').all(),
   ]);
 
   const folders = (foldersRes.results || []).map((r) => ({
@@ -81,6 +83,7 @@ async function readAllFromDB(db) {
       examples: safeJsonParse(r.examples_json, []),
       phrases: safeJsonParse(r.phrases_json, []),
       wordForms: safeJsonParse(r.word_forms_json, []),
+      ai: r.ai_json ? safeJsonParse(r.ai_json, null) : null,
       fullFetched: Boolean(r.full_fetched),
       createdAt: r.created_at || r.updated_at,
       queryCount: r.query_count || 1,
@@ -172,6 +175,139 @@ async function fetchYoudao(word) {
     wordForms,
     fullFetched: true,
   };
+}
+
+async function fetchGeminiWord(word, apiKey) {
+  const prompt = [
+    `你是专业的英语词汇学习专家。请为英文单词 "${word}" 生成简洁精准的中文解析，严格遵守以下数量与字数区间（宁缺毋滥，绝不硬凑）：`,
+    '1. tags: 仅列出真实命中的考试考纲标签（如 "四级","六级","考研","雅思","托福"），最多4个，无则空数组。',
+    '2. phonetic: 美式或英式音标（如 "/ˈæp.əl/"）。',
+    '3. coreMeaning: 30-60字，1-2句大白话直击这个词最本质的核心画面与逻辑，不绕弯子。',
+    '4. meanings: 1-4条最高频的词性+中文释义（如 "v. 预测；预言"），舍弃冷门僻义。',
+    '5. etymology: 40-80字，优先拆解词根词缀；无明显词根则给简短助记，禁止长篇编故事。',
+    '6. collocations: 3-5个最常用地道的固定搭配或短语（{en, zh}），中文简洁。',
+    '7. synonyms: 2-3个最常考或最易混淆的近义词/形近词（{word, diff}），diff用15-30字点破核心差异；无合适词则空数组。',
+    '8. examples: 2-3句自然地道的日常/职场/外刊双语例句（{en, zh}），尽量覆盖不同常用义项。',
+    '9. wordFamily: 2-5个常见同根词/词性变形（{word, pos, zh}），无则空数组。',
+  ].join('\n');
+
+  const payload = {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.3,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          tags: { type: 'ARRAY', items: { type: 'STRING' } },
+          phonetic: { type: 'STRING' },
+          coreMeaning: { type: 'STRING' },
+          meanings: { type: 'ARRAY', items: { type: 'STRING' } },
+          etymology: { type: 'STRING' },
+          collocations: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: { en: { type: 'STRING' }, zh: { type: 'STRING' } },
+              required: ['en', 'zh'],
+            },
+          },
+          synonyms: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: { word: { type: 'STRING' }, diff: { type: 'STRING' } },
+              required: ['word', 'diff'],
+            },
+          },
+          examples: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: { en: { type: 'STRING' }, zh: { type: 'STRING' } },
+              required: ['en', 'zh'],
+            },
+          },
+          wordFamily: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                word: { type: 'STRING' },
+                pos: { type: 'STRING' },
+                zh: { type: 'STRING' },
+              },
+              required: ['word', 'pos', 'zh'],
+            },
+          },
+        },
+        required: [
+          'tags',
+          'phonetic',
+          'coreMeaning',
+          'meanings',
+          'etymology',
+          'collocations',
+          'synonyms',
+          'examples',
+          'wordFamily',
+        ],
+      },
+    },
+  };
+
+  const candidates = [
+    {
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    },
+    {
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    },
+    {
+      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      headers: { 'Content-Type': 'application/json' },
+    },
+    {
+      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
+      headers: { 'Content-Type': 'application/json' },
+    },
+  ];
+
+  let lastErr = 'Gemini API request failed';
+  for (const ep of candidates) {
+    try {
+      const resp = await fetch(ep.url, {
+        method: 'POST',
+        headers: ep.headers,
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        lastErr = `HTTP ${resp.status}: ${errText.slice(0, 180)}`;
+        continue;
+      }
+      const data = await resp.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+      return {
+        tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 4) : [],
+        phonetic: String(parsed.phonetic || '').trim(),
+        coreMeaning: String(parsed.coreMeaning || '').trim(),
+        meanings: Array.isArray(parsed.meanings) ? parsed.meanings.slice(0, 4) : [],
+        etymology: String(parsed.etymology || '').trim(),
+        collocations: Array.isArray(parsed.collocations) ? parsed.collocations.slice(0, 5) : [],
+        synonyms: Array.isArray(parsed.synonyms) ? parsed.synonyms.slice(0, 3) : [],
+        examples: Array.isArray(parsed.examples) ? parsed.examples.slice(0, 3) : [],
+        wordFamily: Array.isArray(parsed.wordFamily) ? parsed.wordFamily.slice(0, 5) : [],
+      };
+    } catch (e) {
+      lastErr = String(e?.message || e);
+    }
+  }
+  throw new Error(lastErr);
 }
 
 export async function onRequest(context) {
@@ -267,6 +403,67 @@ export async function onRequest(context) {
     });
   }
 
+  // 2.5 AI 查词接口（Gemini 结构化 7 板块解析，自动缓存到 D1）
+  if (subPath === 'word-ai' && request.method === 'GET') {
+    const url = new URL(request.url);
+    const word = (url.searchParams.get('word') || '').trim();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    if (!word) return jsonResponse({ error: 'empty_word' }, 400);
+    const key = word.toLowerCase();
+
+    let hit = null;
+    if (db) {
+      hit = await db.prepare('SELECT * FROM vocab WHERE word_key = ?').bind(key).first();
+      if (hit && hit.ai_json && !forceRefresh) {
+        const ai = safeJsonParse(hit.ai_json, null);
+        if (ai) {
+          return jsonResponse({
+            cached: true,
+            ai,
+            phonetic: hit.phonetic || ai.phonetic || '',
+          });
+        }
+      }
+    }
+
+    const apiKey = (env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return jsonResponse({ error: 'missing_api_key' }, 500);
+    }
+
+    try {
+      const ai = await fetchGeminiWord(word, apiKey);
+      const now = Date.now();
+      const createdAt = hit ? (hit.created_at || hit.updated_at || now) : now;
+      const nextCount = hit ? (hit.query_count || 1) : 1;
+      if (db) {
+        await db.prepare(
+          `INSERT INTO vocab (word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, ai_json, full_fetched, created_at, query_count, updated_at)
+           VALUES (?, ?, ?, ?, ?, '[]', '[]', ?, 0, ?, ?, ?)
+           ON CONFLICT(word_key) DO UPDATE SET
+             phonetic=CASE WHEN vocab.phonetic != '' THEN vocab.phonetic ELSE excluded.phonetic END,
+             meanings_json=CASE WHEN vocab.meanings_json != '[]' THEN vocab.meanings_json ELSE excluded.meanings_json END,
+             ai_json=excluded.ai_json,
+             created_at=CASE WHEN vocab.created_at > 0 THEN vocab.created_at ELSE excluded.created_at END,
+             updated_at=excluded.updated_at`
+        ).bind(
+          key,
+          word,
+          ai.phonetic || '',
+          JSON.stringify(ai.meanings || []),
+          JSON.stringify(ai.examples || []),
+          JSON.stringify(ai),
+          createdAt,
+          nextCount,
+          now
+        ).run();
+      }
+      return jsonResponse({ cached: false, ai, phonetic: (hit?.phonetic || ai.phonetic || '') });
+    } catch (err) {
+      return jsonResponse({ error: 'gemini_failed', detail: String(err?.message || err) }, 502);
+    }
+  }
+
   // 3. 备忘录双向同步
   if (subPath === 'sync') {
     if (!db) {
@@ -323,16 +520,18 @@ export async function onRequest(context) {
           if (!v?.word) continue;
           const isFull = v.fullFetched ? 1 : 0;
           const created = Number(v.createdAt || v.updatedAt || Date.now());
+          const aiJson = v.ai && typeof v.ai === 'object' ? JSON.stringify(v.ai) : '';
           stmts.push(
             db.prepare(
-              `INSERT INTO vocab (word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, full_fetched, created_at, query_count, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `INSERT INTO vocab (word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, ai_json, full_fetched, created_at, query_count, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(word_key) DO UPDATE SET
                  phonetic=CASE WHEN excluded.full_fetched = 1 THEN excluded.phonetic ELSE vocab.phonetic END,
                  meanings_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.meanings_json ELSE vocab.meanings_json END,
                  examples_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.examples_json ELSE vocab.examples_json END,
                  phrases_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.phrases_json ELSE vocab.phrases_json END,
                  word_forms_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.word_forms_json ELSE vocab.word_forms_json END,
+                 ai_json=CASE WHEN excluded.ai_json != '' THEN excluded.ai_json ELSE vocab.ai_json END,
                  full_fetched=MAX(vocab.full_fetched, excluded.full_fetched),
                  created_at=CASE WHEN vocab.created_at > 0 THEN vocab.created_at ELSE excluded.created_at END,
                  query_count=MAX(vocab.query_count, excluded.query_count),
@@ -345,6 +544,7 @@ export async function onRequest(context) {
               JSON.stringify(v.examples || []),
               JSON.stringify(v.phrases || []),
               JSON.stringify(v.wordForms || []),
+              aiJson,
               isFull,
               created,
               Number(v.queryCount || 1),
