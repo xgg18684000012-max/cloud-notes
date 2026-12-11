@@ -850,6 +850,120 @@ html, body {
   color: var(--text-muted);
 }
 
+.dict-mode-btn {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.dict-mode-btn.mode-ai,
+.modal-mode-btn.mode-ai {
+  color: var(--accent, #f5a623);
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.modal-mode-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(128, 128, 128, 0.1);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.modal-mode-btn:hover {
+  background: rgba(128, 128, 128, 0.2);
+}
+
+.modal-ai-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ai-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--accent, #f5a623);
+  background: rgba(245, 166, 35, 0.14);
+  border: 1px solid rgba(245, 166, 35, 0.3);
+}
+
+.ai-core-box {
+  font-size: 15.5px;
+  line-height: 1.65;
+  color: var(--text-strong);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(128, 128, 128, 0.1);
+  border-left: 3px solid var(--accent, #f5a623);
+}
+
+.ai-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.ai-etymology {
+  color: var(--text);
+}
+
+.ai-syn-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.ai-syn-word {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.ai-family-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-fallback-btn {
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(128, 128, 128, 0.12);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .modal-examples {
   font-size: 15.5px;
   line-height: 1.7;

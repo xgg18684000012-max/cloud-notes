@@ -6,6 +6,7 @@
   const THEME_KEY = 'cloud_notes_theme_v1';
   const FONT_KEY = 'cloud_notes_font_size_v1';
   const LAYOUT_KEY = 'cloud_notes_desktop_layout_v1';
+  const DICT_MODE_KEY = 'cloud_notes_dict_mode_v1';
 
   const DEFAULT_NOTE_CONTENT = `欢迎使用云端备忘录
 这是一款专为 Windows 与 iPhone 打造的纯文本丝滑备忘录，配色温和护眼，电脑与手机界面统一。
@@ -85,6 +86,10 @@ Consistency matters more than perfection when building a daily habit.`;
   const modalWordForms = document.getElementById('modalWordForms');
   const modalPhrases = document.getElementById('modalPhrases');
   const modalExamples = document.getElementById('modalExamples');
+  const modalAiView = document.getElementById('modalAiView');
+  const modalClassicView = document.getElementById('modalClassicView');
+  const dictModeBtn = document.getElementById('dictModeBtn');
+  const modalDictModeBtn = document.getElementById('modalDictModeBtn');
   const closeWordModalBtn = document.getElementById('closeWordModalBtn');
 
   const vocabModal = document.getElementById('vocabModal');
@@ -374,7 +379,12 @@ Consistency matters more than perfection when building a daily habit.`;
     if (remote.vocab && typeof remote.vocab === 'object') {
       for (const [k, rv] of Object.entries(remote.vocab)) {
         const lv = state.vocab[k];
-        if (!lv || (rv.updatedAt || 0) > (lv.updatedAt || 0) || (rv.fullFetched && !lv.fullFetched)) {
+        if (
+          !lv ||
+          (rv.updatedAt || 0) > (lv.updatedAt || 0) ||
+          (rv.fullFetched && !lv.fullFetched) ||
+          (rv.ai && !lv.ai)
+        ) {
           const useRemoteContent = !lv || rv.fullFetched || !lv.fullFetched;
           state.vocab[k] = {
             ...(lv || {}),
@@ -383,6 +393,7 @@ Consistency matters more than perfection when building a daily habit.`;
             examples: useRemoteContent ? (rv.examples || []) : (lv.examples || []),
             phrases: useRemoteContent ? (rv.phrases || []) : (lv.phrases || []),
             wordForms: useRemoteContent ? (rv.wordForms || []) : (lv.wordForms || []),
+            ai: rv.ai || lv?.ai || null,
             fullFetched: Boolean(rv.fullFetched || lv?.fullFetched),
             createdAt: lv?.createdAt || rv.createdAt || rv.updatedAt || Date.now(),
             queryCount: Math.max(Number(lv?.queryCount || 0), Number(rv.queryCount || 1)),
@@ -887,6 +898,28 @@ Consistency matters more than perfection when building a daily habit.`;
 
   let returnToVocabOnWordClose = false;
   let savedVocabScrollTop = 0;
+  let dictMode = localStorage.getItem(DICT_MODE_KEY) === 'youdao' ? 'youdao' : 'ai';
+
+  function applyDictMode(mode) {
+    dictMode = mode === 'youdao' ? 'youdao' : 'ai';
+    localStorage.setItem(DICT_MODE_KEY, dictMode);
+    const label = dictMode === 'ai' ? 'AI' : '网';
+    const title = dictMode === 'ai' ? '查词模式：当前 AI（点击切换 网易）' : '查词模式：当前 网易（点击切换 AI）';
+    for (const btn of [dictModeBtn, modalDictModeBtn]) {
+      if (!btn) continue;
+      btn.textContent = label;
+      btn.title = title;
+      btn.classList.toggle('mode-ai', dictMode === 'ai');
+    }
+  }
+
+  function toggleDictMode() {
+    applyDictMode(dictMode === 'ai' ? 'youdao' : 'ai');
+    if (!wordModal.classList.contains('hidden') && state.wordStack.length > 0) {
+      const currentWord = state.wordStack[state.wordStack.length - 1];
+      lookupWord(currentWord, true, false);
+    }
+  }
 
   function openModal(modalEl) {
     wordModal.classList.add('hidden');
@@ -921,7 +954,7 @@ Consistency matters more than perfection when building a daily habit.`;
     wordBreadcrumb.textContent = state.wordStack.join(' › ');
   }
 
-  async function lookupWord(word, pushToStack = true) {
+  async function lookupWord(word, pushToStack = true, countQuery = true) {
     const clean = String(word || '').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
     if (!clean) return;
     const key = clean.toLowerCase();
@@ -940,25 +973,40 @@ Consistency matters more than perfection when building a daily habit.`;
       savedVocabScrollTop = vocabModalList.scrollTop;
     }
 
-    speakEnglishWord(clean);
+    if (countQuery) speakEnglishWord(clean);
     renderWordBreadcrumb();
     modalWord.textContent = clean;
-    modalPhonetic.textContent = '';
+    modalPhonetic.textContent = state.vocab[key]?.phonetic || '';
     modalSource.textContent = '';
+    openModal(wordModal);
+
+    if (dictMode === 'ai') {
+      if (modalClassicView) modalClassicView.classList.add('hidden');
+      if (modalAiView) {
+        modalAiView.classList.remove('hidden');
+        modalAiView.innerHTML = '<div class="modal-meanings">正在生成 AI 深度解析...</div>';
+      }
+      await lookupWordAI(clean, key, countQuery);
+      return;
+    }
+
+    if (modalAiView) modalAiView.classList.add('hidden');
+    if (modalClassicView) modalClassicView.classList.remove('hidden');
     modalMeanings.textContent = '正在查询有道词典...';
     if (modalWordForms) modalWordForms.innerHTML = '';
     if (modalPhrases) modalPhrases.innerHTML = '';
     modalExamples.innerHTML = '';
-    openModal(wordModal);
 
     // 1. 先查本地缓存词库（零等待；旧词若尚未补全则在后台自动向有道补全）
     const cached = state.vocab[key];
-    if (cached) {
+    if (cached && (cached.fullFetched || (cached.meanings && cached.meanings.length > 0 && cached.examples && cached.examples.length > 0))) {
       if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
-      cached.queryCount = (cached.queryCount || 1) + 1;
-      cached.updatedAt = Date.now();
+      if (countQuery) {
+        cached.queryCount = (cached.queryCount || 1) + 1;
+        cached.updatedAt = Date.now();
+        schedulePushSync();
+      }
       renderWordResult(cached, cached.fullFetched ? '本地词库' : '本地词库 · 补全中...');
-      schedulePushSync();
       if (!cached.fullFetched) {
         refreshCachedWord(clean, key);
       }
@@ -969,19 +1017,21 @@ Consistency matters more than perfection when building a daily habit.`;
     try {
       const resp = await apiFetch(`/api/word?word=${encodeURIComponent(clean)}`, { method: 'GET' });
       const data = await resp.json();
-      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() !== key) return;
+      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() !== key || dictMode !== 'youdao') return;
       if (data && data.entry) {
         const now = Date.now();
+        const existing = state.vocab[key];
         const entry = {
+          ...(existing || {}),
           word: data.entry.word || clean,
-          phonetic: data.entry.phonetic || '',
+          phonetic: data.entry.phonetic || existing?.phonetic || '',
           meanings: Array.isArray(data.entry.meanings) ? data.entry.meanings : ['暂无中文释义'],
           examples: Array.isArray(data.entry.examples) ? data.entry.examples : [],
           phrases: Array.isArray(data.entry.phrases) ? data.entry.phrases : [],
           wordForms: Array.isArray(data.entry.wordForms) ? data.entry.wordForms : [],
           fullFetched: Boolean(data.entry.fullFetched ?? true),
-          queryCount: 1,
-          createdAt: now,
+          queryCount: existing ? (countQuery ? (existing.queryCount || 1) + 1 : (existing.queryCount || 1)) : 1,
+          createdAt: existing?.createdAt || now,
           updatedAt: now,
         };
         state.vocab[key] = entry;
@@ -992,9 +1042,226 @@ Consistency matters more than perfection when building a daily habit.`;
         modalMeanings.textContent = '暂未查到该词解析';
       }
     } catch (_) {
-      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() === key) {
+      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() === key && dictMode === 'youdao') {
         modalMeanings.textContent = '网络查询失败，请检查网络连接后重试';
       }
+    }
+  }
+
+  async function lookupWordAI(clean, key, countQuery) {
+    const cached = state.vocab[key];
+    if (cached && cached.ai) {
+      if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
+      if (countQuery) {
+        cached.queryCount = (cached.queryCount || 1) + 1;
+        cached.updatedAt = Date.now();
+        schedulePushSync();
+      }
+      renderAiResult(cached.ai, cached.phonetic || cached.ai.phonetic || '', 'AI 缓存');
+      return;
+    }
+
+    try {
+      const resp = await apiFetch(`/api/word-ai?word=${encodeURIComponent(clean)}`, { method: 'GET' });
+      const data = await resp.json();
+      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() !== key || dictMode !== 'ai') return;
+      if (resp.ok && data && data.ai) {
+        const now = Date.now();
+        const existing = state.vocab[key];
+        const entry = {
+          ...(existing || {}),
+          word: existing?.word || clean,
+          phonetic: data.phonetic || existing?.phonetic || data.ai.phonetic || '',
+          meanings: existing?.meanings?.length ? existing.meanings : (data.ai.meanings || ['暂无中文释义']),
+          examples: existing?.examples?.length ? existing.examples : (data.ai.examples || []),
+          phrases: existing?.phrases || [],
+          wordForms: existing?.wordForms || [],
+          ai: data.ai,
+          fullFetched: Boolean(existing?.fullFetched),
+          queryCount: existing ? (countQuery ? (existing.queryCount || 1) + 1 : (existing.queryCount || 1)) : 1,
+          createdAt: existing?.createdAt || now,
+          updatedAt: now,
+        };
+        state.vocab[key] = entry;
+        vocabCount.textContent = String(Object.keys(state.vocab).length);
+        renderAiResult(data.ai, entry.phonetic, data.cached ? 'AI 云端缓存' : 'Gemini AI');
+        schedulePushSync();
+      } else {
+        renderAiError(data?.error === 'missing_api_key' ? '尚未在 Cloudflare 配置 GEMINI_API_KEY 环境变量' : 'AI 解析暂时不可用');
+      }
+    } catch (_) {
+      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() === key && dictMode === 'ai') {
+        renderAiError('AI 请求失败，请检查网络或切换网易经典模式');
+      }
+    }
+  }
+
+  function renderAiError(msg) {
+    if (!modalAiView) return;
+    modalSource.textContent = 'AI 失败';
+    modalAiView.innerHTML = '';
+    const p = document.createElement('div');
+    p.className = 'modal-meanings';
+    p.textContent = msg;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ai-fallback-btn';
+    btn.textContent = '切换到网易经典模式查看';
+    btn.addEventListener('click', toggleDictMode);
+    modalAiView.appendChild(p);
+    modalAiView.appendChild(btn);
+  }
+
+  function renderAiResult(ai, phonetic, sourceLabel) {
+    if (!modalAiView) return;
+    modalPhonetic.textContent = phonetic || ai.phonetic || '';
+    modalSource.textContent = sourceLabel;
+    modalAiView.innerHTML = '';
+
+    // 1. 考纲标签
+    if (Array.isArray(ai.tags) && ai.tags.length > 0) {
+      const tagsRow = document.createElement('div');
+      tagsRow.className = 'ai-tags';
+      for (const tag of ai.tags) {
+        if (!tag) continue;
+        const span = document.createElement('span');
+        span.className = 'ai-tag';
+        span.textContent = tag;
+        tagsRow.appendChild(span);
+      }
+      modalAiView.appendChild(tagsRow);
+    }
+
+    // 2. 核心画面 + 高频义项
+    if (ai.coreMeaning) {
+      const core = document.createElement('div');
+      core.className = 'ai-core-box';
+      appendEnglishWordSpans(core, ai.coreMeaning);
+      modalAiView.appendChild(core);
+    }
+    if (Array.isArray(ai.meanings) && ai.meanings.length > 0) {
+      const mWrap = document.createElement('div');
+      mWrap.className = 'modal-meanings';
+      mWrap.style.marginBottom = '0';
+      for (const m of ai.meanings) {
+        const line = document.createElement('div');
+        appendEnglishWordSpans(line, m);
+        mWrap.appendChild(line);
+      }
+      modalAiView.appendChild(mWrap);
+    }
+
+    // 3. 词根与助记
+    if (ai.etymology) {
+      const sec = document.createElement('div');
+      sec.className = 'ai-section';
+      const title = document.createElement('div');
+      title.className = 'modal-section-title';
+      title.textContent = '词根与助记';
+      const body = document.createElement('div');
+      body.className = 'ai-etymology';
+      appendEnglishWordSpans(body, ai.etymology);
+      sec.appendChild(title);
+      sec.appendChild(body);
+      modalAiView.appendChild(sec);
+    }
+
+    // 4. 高频搭配
+    if (Array.isArray(ai.collocations) && ai.collocations.length > 0) {
+      const sec = document.createElement('div');
+      sec.className = 'ai-section';
+      const title = document.createElement('div');
+      title.className = 'modal-section-title';
+      title.textContent = '高频搭配';
+      sec.appendChild(title);
+      for (const c of ai.collocations) {
+        if (!c?.en) continue;
+        const row = document.createElement('div');
+        row.className = 'phrase-item';
+        const enSpan = document.createElement('span');
+        enSpan.className = 'phrase-en';
+        appendEnglishWordSpans(enSpan, c.en);
+        row.appendChild(enSpan);
+        if (c.zh) {
+          const zhSpan = document.createElement('span');
+          zhSpan.className = 'phrase-zh';
+          zhSpan.textContent = c.zh;
+          row.appendChild(zhSpan);
+        }
+        sec.appendChild(row);
+      }
+      modalAiView.appendChild(sec);
+    }
+
+    // 5. 近义词辨析
+    if (Array.isArray(ai.synonyms) && ai.synonyms.length > 0) {
+      const sec = document.createElement('div');
+      sec.className = 'ai-section';
+      const title = document.createElement('div');
+      title.className = 'modal-section-title';
+      title.textContent = '近义词辨析';
+      sec.appendChild(title);
+      for (const s of ai.synonyms) {
+        if (!s?.word) continue;
+        const row = document.createElement('div');
+        row.className = 'ai-syn-item';
+        const wSpan = document.createElement('span');
+        wSpan.className = 'ai-syn-word';
+        appendEnglishWordSpans(wSpan, s.word);
+        const dSpan = document.createElement('span');
+        dSpan.textContent = s.diff || '';
+        row.appendChild(wSpan);
+        row.appendChild(dSpan);
+        sec.appendChild(row);
+      }
+      modalAiView.appendChild(sec);
+    }
+
+    // 6. 场景例句
+    if (Array.isArray(ai.examples) && ai.examples.length > 0) {
+      const sec = document.createElement('div');
+      sec.className = 'ai-section';
+      const title = document.createElement('div');
+      title.className = 'modal-section-title';
+      title.textContent = '场景例句';
+      sec.appendChild(title);
+      for (const ex of ai.examples) {
+        if (!ex?.en) continue;
+        const wrap = document.createElement('div');
+        const enDiv = document.createElement('div');
+        enDiv.className = 'example-en';
+        enDiv.appendChild(document.createTextNode('• '));
+        appendEnglishWordSpans(enDiv, ex.en);
+        const zhDiv = document.createElement('div');
+        zhDiv.textContent = ex.zh || '';
+        wrap.appendChild(enDiv);
+        wrap.appendChild(zhDiv);
+        sec.appendChild(wrap);
+      }
+      modalAiView.appendChild(sec);
+    }
+
+    // 7. 词族派生
+    if (Array.isArray(ai.wordFamily) && ai.wordFamily.length > 0) {
+      const sec = document.createElement('div');
+      sec.className = 'ai-section';
+      const title = document.createElement('div');
+      title.className = 'modal-section-title';
+      title.textContent = '词族派生';
+      const list = document.createElement('div');
+      list.className = 'ai-family-list';
+      for (const f of ai.wordFamily) {
+        if (!f?.word) continue;
+        const chip = document.createElement('span');
+        chip.className = 'word-form-chip';
+        appendEnglishWordSpans(chip, f.word);
+        const meta = [f.pos, f.zh].filter(Boolean).join(' ');
+        if (meta) chip.appendChild(document.createTextNode(` ${meta}`));
+        list.appendChild(chip);
+      }
+      sec.appendChild(title);
+      sec.appendChild(list);
+      modalAiView.appendChild(sec);
     }
   }
 
@@ -1562,6 +1829,8 @@ Consistency matters more than perfection when building a daily habit.`;
       closeAllModals();
     }
   });
+  if (dictModeBtn) dictModeBtn.addEventListener('click', toggleDictMode);
+  if (modalDictModeBtn) modalDictModeBtn.addEventListener('click', toggleDictMode);
   closeWordModalBtn.addEventListener('click', closeWordModal);
   closeVocabModalBtn.addEventListener('click', closeAllModals);
 
@@ -1597,6 +1866,7 @@ Consistency matters more than perfection when building a daily habit.`;
   applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
   applyFontSize(Number(localStorage.getItem(FONT_KEY) || 1));
   applyDesktopLayout(localStorage.getItem(LAYOUT_KEY) || '3col');
+  applyDictMode(dictMode);
   loadLocalState();
   renderAll(false);
   pullFromServer(true);
