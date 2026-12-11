@@ -82,6 +82,8 @@ Consistency matters more than perfection when building a daily habit.`;
   const modalPhonetic = document.getElementById('modalPhonetic');
   const modalSource = document.getElementById('modalSource');
   const modalMeanings = document.getElementById('modalMeanings');
+  const modalWordForms = document.getElementById('modalWordForms');
+  const modalPhrases = document.getElementById('modalPhrases');
   const modalExamples = document.getElementById('modalExamples');
   const closeWordModalBtn = document.getElementById('closeWordModalBtn');
 
@@ -372,10 +374,19 @@ Consistency matters more than perfection when building a daily habit.`;
     if (remote.vocab && typeof remote.vocab === 'object') {
       for (const [k, rv] of Object.entries(remote.vocab)) {
         const lv = state.vocab[k];
-        if (!lv || (rv.updatedAt || 0) > (lv.updatedAt || 0)) {
+        if (!lv || (rv.updatedAt || 0) > (lv.updatedAt || 0) || (rv.fullFetched && !lv.fullFetched)) {
+          const useRemoteContent = !lv || rv.fullFetched || !lv.fullFetched;
           state.vocab[k] = {
+            ...(lv || {}),
             ...rv,
-            createdAt: rv.createdAt || lv?.createdAt || rv.updatedAt || Date.now(),
+            meanings: useRemoteContent ? (rv.meanings || []) : (lv.meanings || []),
+            examples: useRemoteContent ? (rv.examples || []) : (lv.examples || []),
+            phrases: useRemoteContent ? (rv.phrases || []) : (lv.phrases || []),
+            wordForms: useRemoteContent ? (rv.wordForms || []) : (lv.wordForms || []),
+            fullFetched: Boolean(rv.fullFetched || lv?.fullFetched),
+            createdAt: lv?.createdAt || rv.createdAt || rv.updatedAt || Date.now(),
+            queryCount: Math.max(Number(lv?.queryCount || 0), Number(rv.queryCount || 1)),
+            updatedAt: Math.max(Number(lv?.updatedAt || 0), Number(rv.updatedAt || 0)),
           };
           changed = true;
         }
@@ -935,17 +946,22 @@ Consistency matters more than perfection when building a daily habit.`;
     modalPhonetic.textContent = '';
     modalSource.textContent = '';
     modalMeanings.textContent = '正在查询有道词典...';
+    if (modalWordForms) modalWordForms.innerHTML = '';
+    if (modalPhrases) modalPhrases.innerHTML = '';
     modalExamples.innerHTML = '';
     openModal(wordModal);
 
-    // 1. 先查本地缓存词库（零等待、不重复请求网易）
+    // 1. 先查本地缓存词库（零等待；旧词若尚未补全则在后台自动向有道补全）
     const cached = state.vocab[key];
     if (cached) {
       if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
       cached.queryCount = (cached.queryCount || 1) + 1;
       cached.updatedAt = Date.now();
-      renderWordResult(cached, '本地词库');
+      renderWordResult(cached, cached.fullFetched ? '本地词库' : '本地词库 · 补全中...');
       schedulePushSync();
+      if (!cached.fullFetched) {
+        refreshCachedWord(clean, key);
+      }
       return;
     }
 
@@ -960,7 +976,10 @@ Consistency matters more than perfection when building a daily habit.`;
           word: data.entry.word || clean,
           phonetic: data.entry.phonetic || '',
           meanings: Array.isArray(data.entry.meanings) ? data.entry.meanings : ['暂无中文释义'],
-          examples: Array.isArray(data.entry.examples) ? data.entry.examples.slice(0, 2) : [],
+          examples: Array.isArray(data.entry.examples) ? data.entry.examples : [],
+          phrases: Array.isArray(data.entry.phrases) ? data.entry.phrases : [],
+          wordForms: Array.isArray(data.entry.wordForms) ? data.entry.wordForms : [],
+          fullFetched: Boolean(data.entry.fullFetched ?? true),
           queryCount: 1,
           createdAt: now,
           updatedAt: now,
@@ -979,6 +998,38 @@ Consistency matters more than perfection when building a daily habit.`;
     }
   }
 
+  async function refreshCachedWord(clean, key) {
+    try {
+      const resp = await apiFetch(`/api/word?word=${encodeURIComponent(clean)}&refresh=1`, { method: 'GET' });
+      const data = await resp.json();
+      const target = state.vocab[key];
+      if (!target || !data || !data.entry) return;
+      if (data.entry.phonetic) target.phonetic = data.entry.phonetic;
+      if (Array.isArray(data.entry.meanings) && data.entry.meanings.length > 0) {
+        target.meanings = data.entry.meanings;
+      }
+      target.examples = Array.isArray(data.entry.examples) ? data.entry.examples : (target.examples || []);
+      target.phrases = Array.isArray(data.entry.phrases) ? data.entry.phrases : [];
+      target.wordForms = Array.isArray(data.entry.wordForms) ? data.entry.wordForms : [];
+      target.fullFetched = true;
+      target.updatedAt = Date.now();
+      schedulePushSync();
+      if (
+        !wordModal.classList.contains('hidden') &&
+        state.wordStack[state.wordStack.length - 1]?.toLowerCase() === key
+      ) {
+        renderWordResult(target, '有道词典 · 已补全');
+      }
+    } catch (_) {
+      if (
+        !wordModal.classList.contains('hidden') &&
+        state.wordStack[state.wordStack.length - 1]?.toLowerCase() === key
+      ) {
+        modalSource.textContent = '本地词库';
+      }
+    }
+  }
+
   function renderWordResult(entry, sourceLabel) {
     modalPhonetic.textContent = entry.phonetic || '';
     modalSource.textContent = sourceLabel;
@@ -989,18 +1040,64 @@ Consistency matters more than perfection when building a daily habit.`;
       modalMeanings.appendChild(line);
     }
 
+    if (modalWordForms) {
+      modalWordForms.innerHTML = '';
+      for (const wf of entry.wordForms || []) {
+        if (!wf?.name || !wf?.value) continue;
+        const chip = document.createElement('span');
+        chip.className = 'word-form-chip';
+        chip.appendChild(document.createTextNode(`${wf.name} `));
+        appendEnglishWordSpans(chip, wf.value);
+        modalWordForms.appendChild(chip);
+      }
+    }
+
+    if (modalPhrases) {
+      modalPhrases.innerHTML = '';
+      const phrases = entry.phrases || [];
+      if (phrases.length > 0) {
+        const title = document.createElement('div');
+        title.className = 'modal-section-title';
+        title.textContent = `延伸词组 (${phrases.length})`;
+        modalPhrases.appendChild(title);
+        for (const p of phrases) {
+          if (!p?.en) continue;
+          const row = document.createElement('div');
+          row.className = 'phrase-item';
+          const enSpan = document.createElement('span');
+          enSpan.className = 'phrase-en';
+          appendEnglishWordSpans(enSpan, p.en);
+          row.appendChild(enSpan);
+          if (p.zh) {
+            const zhSpan = document.createElement('span');
+            zhSpan.className = 'phrase-zh';
+            zhSpan.textContent = p.zh;
+            row.appendChild(zhSpan);
+          }
+          modalPhrases.appendChild(row);
+        }
+      }
+    }
+
     modalExamples.innerHTML = '';
-    for (const ex of (entry.examples || []).slice(0, 2)) {
-      const wrap = document.createElement('div');
-      const enDiv = document.createElement('div');
-      enDiv.className = 'example-en';
-      enDiv.appendChild(document.createTextNode('• '));
-      appendEnglishWordSpans(enDiv, ex.en || '');
-      const zhDiv = document.createElement('div');
-      zhDiv.textContent = ex.zh || '';
-      wrap.appendChild(enDiv);
-      wrap.appendChild(zhDiv);
-      modalExamples.appendChild(wrap);
+    const examples = entry.examples || [];
+    if (examples.length > 0) {
+      const title = document.createElement('div');
+      title.className = 'modal-section-title';
+      title.textContent = `双语例句 (${examples.length})`;
+      modalExamples.appendChild(title);
+      for (const ex of examples) {
+        const wrap = document.createElement('div');
+        const enDiv = document.createElement('div');
+        enDiv.className = 'example-en';
+        enDiv.appendChild(document.createTextNode('• '));
+        appendEnglishWordSpans(enDiv, ex.en || '');
+        const zhDiv = document.createElement('div');
+        zhDiv.textContent = ex.zh || '';
+        wrap.appendChild(enDiv);
+        wrap.appendChild(zhDiv);
+        modalExamples.appendChild(wrap);
+      }
     }
   }
 

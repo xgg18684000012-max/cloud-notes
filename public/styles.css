@@ -785,6 +785,71 @@ html, body {
   margin-bottom: 12px;
 }
 
+.modal-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+  margin-bottom: 2px;
+}
+
+.modal-word-forms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.modal-word-forms:empty {
+  display: none;
+}
+
+.word-form-chip {
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.word-form-chip .en-word {
+  color: var(--text);
+}
+
+.modal-phrases {
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+  margin-bottom: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-phrases:empty {
+  display: none;
+}
+
+.phrase-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.phrase-en {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.phrase-zh {
+  color: var(--text-muted);
+}
+
 .modal-examples {
   font-size: 15.5px;
   line-height: 1.7;

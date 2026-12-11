@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <!-- 密码锁屏（仅云端开启密码时显示） -->
@@ -152,8 +152,10 @@
     </div>
     <div class="modal-scroll-body">
       <div id="modalMeanings" class="modal-meanings">正在查询有道词典...</div>
+      <div id="modalWordForms" class="modal-word-forms"></div>
+      <div id="modalPhrases" class="modal-phrases"></div>
       <div id="modalExamples" class="modal-examples"></div>
-      <div class="modal-tip">💡 提示：点击上方释义或例句中的任意英文单词，可继续弹出新解析</div>
+      <div class="modal-tip">💡 提示：点击上方释义、词组或例句中的任意英文单词，可继续弹出新解析</div>
     </div>
   </section>
 
@@ -169,6 +171,6 @@
     <div id="vocabModalList" class="modal-scroll-body vocab-list"></div>
   </section>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
