@@ -957,6 +957,7 @@ html, body {
 }
 
 .ai-etymology {
+  display: block;
   color: var(--text);
 }
 
@@ -1035,21 +1036,18 @@ html, body {
 @media (max-width: 900px) {
   .center-modal,
   .center-modal.tall-modal {
-    top: 0;
+    top: calc(var(--safe-top) + 56px);
+    bottom: calc(var(--safe-bottom) + 56px);
     left: 0;
     right: 0;
-    bottom: 0;
     transform: none;
     width: 100vw;
-    height: 100vh;
-    height: 100dvh;
+    height: auto;
     max-height: none;
-    border-radius: 0;
-    border: none;
-    padding-top: calc(var(--safe-top) + 12px);
-    padding-bottom: calc(var(--safe-bottom) + 14px);
-    padding-left: 16px;
-    padding-right: 16px;
+    border-radius: 16px;
+    border-left: none;
+    border-right: none;
+    padding: 14px 16px;
   }
 }
 
