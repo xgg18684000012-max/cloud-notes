@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <!-- 密码锁屏（仅云端开启密码时显示） -->
@@ -178,6 +178,16 @@
     <div id="vocabModalList" class="modal-scroll-body vocab-list"></div>
   </section>
 
-  <script src="app.js?v=4"></script>
+  <!-- 3. 删除备忘录确认弹窗 -->
+  <section id="confirmDeleteModal" class="confirm-modal hidden" aria-label="确认删除">
+    <h3 id="confirmDeleteTitle" class="confirm-title">确定要删除这条备忘录吗？</h3>
+    <p id="confirmDeleteDesc" class="confirm-desc">删除后可在「最近删除」中恢复。</p>
+    <div class="confirm-actions">
+      <button id="cancelDeleteBtn" class="confirm-btn cancel" type="button">取消</button>
+      <button id="confirmDeleteBtn" class="confirm-btn danger" type="button">确认删除</button>
+    </div>
+  </section>
+
+  <script src="app.js?v=5"></script>
 </body>
 </html>

@@ -96,6 +96,12 @@ Consistency matters more than perfection when building a daily habit.`;
   const vocabModalList = document.getElementById('vocabModalList');
   const closeVocabModalBtn = document.getElementById('closeVocabModalBtn');
 
+  const confirmDeleteModal = document.getElementById('confirmDeleteModal');
+  const confirmDeleteTitle = document.getElementById('confirmDeleteTitle');
+  const confirmDeleteDesc = document.getElementById('confirmDeleteDesc');
+  const cancelDeleteBtn = document.getElementById('cancelDeleteBtn');
+  const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
+
   // ---------------- 应用状态 ----------------
   const state = {
     folders: [],
@@ -383,9 +389,15 @@ Consistency matters more than perfection when building a daily habit.`;
           !lv ||
           (rv.updatedAt || 0) > (lv.updatedAt || 0) ||
           (rv.fullFetched && !lv.fullFetched) ||
-          (rv.ai && !lv.ai)
+          (rv.ai && (!lv.ai || (rv.ai.version === 2 && lv.ai.version !== 2)))
         ) {
           const useRemoteContent = !lv || rv.fullFetched || !lv.fullFetched;
+          const mergedAi =
+            rv.ai && rv.ai.version === 2
+              ? rv.ai
+              : lv?.ai && lv.ai.version === 2
+                ? lv.ai
+                : rv.ai || lv?.ai || null;
           state.vocab[k] = {
             ...(lv || {}),
             ...rv,
@@ -393,7 +405,7 @@ Consistency matters more than perfection when building a daily habit.`;
             examples: useRemoteContent ? (rv.examples || []) : (lv.examples || []),
             phrases: useRemoteContent ? (rv.phrases || []) : (lv.phrases || []),
             wordForms: useRemoteContent ? (rv.wordForms || []) : (lv.wordForms || []),
-            ai: rv.ai || lv?.ai || null,
+            ai: mergedAi,
             fullFetched: Boolean(rv.fullFetched || lv?.fullFetched),
             createdAt: lv?.createdAt || rv.createdAt || rv.updatedAt || Date.now(),
             queryCount: Math.max(Number(lv?.queryCount || 0), Number(rv.queryCount || 1)),
@@ -924,6 +936,7 @@ Consistency matters more than perfection when building a daily habit.`;
   function openModal(modalEl) {
     wordModal.classList.add('hidden');
     vocabModal.classList.add('hidden');
+    if (confirmDeleteModal) confirmDeleteModal.classList.add('hidden');
     modalBackdrop.classList.remove('hidden');
     modalEl.classList.remove('hidden');
   }
@@ -934,6 +947,7 @@ Consistency matters more than perfection when building a daily habit.`;
     modalBackdrop.classList.add('hidden');
     wordModal.classList.add('hidden');
     vocabModal.classList.add('hidden');
+    if (confirmDeleteModal) confirmDeleteModal.classList.add('hidden');
   }
 
   function closeWordModal() {
@@ -1050,14 +1064,14 @@ Consistency matters more than perfection when building a daily habit.`;
 
   async function lookupWordAI(clean, key, countQuery) {
     const cached = state.vocab[key];
-    if (cached && cached.ai) {
+    if (cached && cached.ai && cached.ai.version === 2) {
       if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
       if (countQuery) {
         cached.queryCount = (cached.queryCount || 1) + 1;
         cached.updatedAt = Date.now();
         schedulePushSync();
       }
-      renderAiResult(cached.ai, cached.phonetic || cached.ai.phonetic || '', 'AI 缓存');
+      renderAiResult(cached.ai, cached.phonetic || cached.ai.phonetic || '', 'AI 缓存', clean);
       return;
     }
 
@@ -1084,7 +1098,7 @@ Consistency matters more than perfection when building a daily habit.`;
         };
         state.vocab[key] = entry;
         vocabCount.textContent = String(Object.keys(state.vocab).length);
-        renderAiResult(data.ai, entry.phonetic, data.cached ? 'AI 云端缓存' : 'Gemini AI');
+        renderAiResult(data.ai, entry.phonetic, data.cached ? 'AI 云端缓存' : 'Gemini AI', clean);
         schedulePushSync();
       } else {
         renderAiError(data?.error === 'missing_api_key' ? '尚未在 Cloudflare 配置 GEMINI_API_KEY 环境变量' : 'AI 解析暂时不可用');
@@ -1112,33 +1126,25 @@ Consistency matters more than perfection when building a daily habit.`;
     modalAiView.appendChild(btn);
   }
 
-  function renderAiResult(ai, phonetic, sourceLabel) {
+  function appendHighlightedWordSpans(container, text, targetWord) {
+    appendEnglishWordSpans(container, text);
+    if (!targetWord) return;
+    const low = targetWord.toLowerCase();
+    for (const sp of container.querySelectorAll('.en-word')) {
+      const w = (sp.dataset.word || '').toLowerCase();
+      if (w === low || (low.length >= 4 && w.startsWith(low))) {
+        sp.classList.add('example-highlight');
+      }
+    }
+  }
+
+  function renderAiResult(ai, phonetic, sourceLabel, targetWord = '') {
     if (!modalAiView) return;
     modalPhonetic.textContent = phonetic || ai.phonetic || '';
     modalSource.textContent = sourceLabel;
     modalAiView.innerHTML = '';
 
-    // 1. 考纲标签
-    if (Array.isArray(ai.tags) && ai.tags.length > 0) {
-      const tagsRow = document.createElement('div');
-      tagsRow.className = 'ai-tags';
-      for (const tag of ai.tags) {
-        if (!tag) continue;
-        const span = document.createElement('span');
-        span.className = 'ai-tag';
-        span.textContent = tag;
-        tagsRow.appendChild(span);
-      }
-      modalAiView.appendChild(tagsRow);
-    }
-
-    // 2. 核心画面 + 高频义项
-    if (ai.coreMeaning) {
-      const core = document.createElement('div');
-      core.className = 'ai-core-box';
-      appendEnglishWordSpans(core, ai.coreMeaning);
-      modalAiView.appendChild(core);
-    }
+    // 1. 中文释义（放在最上面）
     if (Array.isArray(ai.meanings) && ai.meanings.length > 0) {
       const mWrap = document.createElement('div');
       mWrap.className = 'modal-meanings';
@@ -1151,18 +1157,79 @@ Consistency matters more than perfection when building a daily habit.`;
       modalAiView.appendChild(mWrap);
     }
 
-    // 3. 词根与助记
-    if (ai.etymology) {
+    // 2. 场景解释（标题 + 核心画面 + 分维度要点 + 一句话收尾）
+    const sc = ai.scenario;
+    if (sc && (sc.intro || (Array.isArray(sc.bullets) && sc.bullets.length > 0) || sc.closing)) {
+      const wrap = document.createElement('div');
+      const heading = document.createElement('div');
+      heading.className = 'ai-bar-title';
+      heading.textContent = sc.title || '场景解释';
+      wrap.appendChild(heading);
+
+      const card = document.createElement('div');
+      card.className = 'ai-scenario-card';
+
+      if (sc.intro) {
+        const introDiv = document.createElement('div');
+        appendEnglishWordSpans(introDiv, sc.intro);
+        card.appendChild(introDiv);
+      }
+
+      if (Array.isArray(sc.bullets) && sc.bullets.length > 0) {
+        const list = document.createElement('div');
+        list.className = 'ai-scenario-bullets';
+        for (const b of sc.bullets) {
+          if (!b?.label && !b?.desc) continue;
+          const row = document.createElement('div');
+          row.className = 'ai-bullet-item';
+          row.appendChild(document.createTextNode('• '));
+          if (b.label) {
+            const lbl = document.createElement('span');
+            lbl.className = 'ai-bullet-label';
+            lbl.textContent = `${b.label}：`;
+            row.appendChild(lbl);
+          }
+          if (b.desc) appendEnglishWordSpans(row, b.desc);
+          list.appendChild(row);
+        }
+        card.appendChild(list);
+      }
+
+      if (sc.closing) {
+        const closeDiv = document.createElement('div');
+        closeDiv.className = 'ai-scenario-closing';
+        appendEnglishWordSpans(closeDiv, sc.closing);
+        card.appendChild(closeDiv);
+      }
+
+      wrap.appendChild(card);
+      modalAiView.appendChild(wrap);
+    }
+
+    // 3. 场景例句
+    if (Array.isArray(ai.examples) && ai.examples.length > 0) {
       const sec = document.createElement('div');
       sec.className = 'ai-section';
       const title = document.createElement('div');
-      title.className = 'modal-section-title';
-      title.textContent = '词根与助记';
-      const body = document.createElement('div');
-      body.className = 'ai-etymology';
-      appendEnglishWordSpans(body, ai.etymology);
+      title.className = 'ai-bar-title';
+      title.textContent = '实用例句';
       sec.appendChild(title);
-      sec.appendChild(body);
+      const card = document.createElement('div');
+      card.className = 'ai-card-body';
+      for (const ex of ai.examples) {
+        if (!ex?.en) continue;
+        const wrap = document.createElement('div');
+        const enDiv = document.createElement('div');
+        enDiv.className = 'example-en';
+        enDiv.appendChild(document.createTextNode('• '));
+        appendHighlightedWordSpans(enDiv, ex.en, targetWord);
+        const zhDiv = document.createElement('div');
+        zhDiv.textContent = ex.zh || '';
+        wrap.appendChild(enDiv);
+        wrap.appendChild(zhDiv);
+        card.appendChild(wrap);
+      }
+      sec.appendChild(card);
       modalAiView.appendChild(sec);
     }
 
@@ -1171,9 +1238,11 @@ Consistency matters more than perfection when building a daily habit.`;
       const sec = document.createElement('div');
       sec.className = 'ai-section';
       const title = document.createElement('div');
-      title.className = 'modal-section-title';
+      title.className = 'ai-bar-title';
       title.textContent = '高频搭配';
       sec.appendChild(title);
+      const card = document.createElement('div');
+      card.className = 'ai-card-body';
       for (const c of ai.collocations) {
         if (!c?.en) continue;
         const row = document.createElement('div');
@@ -1188,79 +1257,24 @@ Consistency matters more than perfection when building a daily habit.`;
           zhSpan.textContent = c.zh;
           row.appendChild(zhSpan);
         }
-        sec.appendChild(row);
+        card.appendChild(row);
       }
+      sec.appendChild(card);
       modalAiView.appendChild(sec);
     }
 
-    // 5. 近义词辨析
-    if (Array.isArray(ai.synonyms) && ai.synonyms.length > 0) {
+    // 5. 词根助记
+    if (ai.etymology) {
       const sec = document.createElement('div');
       sec.className = 'ai-section';
       const title = document.createElement('div');
-      title.className = 'modal-section-title';
-      title.textContent = '近义词辨析';
+      title.className = 'ai-bar-title';
+      title.textContent = '词根助记';
       sec.appendChild(title);
-      for (const s of ai.synonyms) {
-        if (!s?.word) continue;
-        const row = document.createElement('div');
-        row.className = 'ai-syn-item';
-        const wSpan = document.createElement('span');
-        wSpan.className = 'ai-syn-word';
-        appendEnglishWordSpans(wSpan, s.word);
-        const dSpan = document.createElement('span');
-        dSpan.textContent = s.diff || '';
-        row.appendChild(wSpan);
-        row.appendChild(dSpan);
-        sec.appendChild(row);
-      }
-      modalAiView.appendChild(sec);
-    }
-
-    // 6. 场景例句
-    if (Array.isArray(ai.examples) && ai.examples.length > 0) {
-      const sec = document.createElement('div');
-      sec.className = 'ai-section';
-      const title = document.createElement('div');
-      title.className = 'modal-section-title';
-      title.textContent = '场景例句';
-      sec.appendChild(title);
-      for (const ex of ai.examples) {
-        if (!ex?.en) continue;
-        const wrap = document.createElement('div');
-        const enDiv = document.createElement('div');
-        enDiv.className = 'example-en';
-        enDiv.appendChild(document.createTextNode('• '));
-        appendEnglishWordSpans(enDiv, ex.en);
-        const zhDiv = document.createElement('div');
-        zhDiv.textContent = ex.zh || '';
-        wrap.appendChild(enDiv);
-        wrap.appendChild(zhDiv);
-        sec.appendChild(wrap);
-      }
-      modalAiView.appendChild(sec);
-    }
-
-    // 7. 词族派生
-    if (Array.isArray(ai.wordFamily) && ai.wordFamily.length > 0) {
-      const sec = document.createElement('div');
-      sec.className = 'ai-section';
-      const title = document.createElement('div');
-      title.className = 'modal-section-title';
-      title.textContent = '词族派生';
-      const list = document.createElement('div');
-      list.className = 'ai-family-list';
-      for (const f of ai.wordFamily) {
-        if (!f?.word) continue;
-        const chip = document.createElement('span');
-        chip.className = 'word-form-chip';
-        appendEnglishWordSpans(chip, f.word);
-        const meta = [f.pos, f.zh].filter(Boolean).join(' ');
-        if (meta) chip.appendChild(document.createTextNode(` ${meta}`));
-        list.appendChild(chip);
-      }
-      sec.appendChild(title);
-      sec.appendChild(list);
+      const card = document.createElement('div');
+      card.className = 'ai-card-body ai-etymology';
+      appendEnglishWordSpans(card, ai.etymology);
+      sec.appendChild(card);
       modalAiView.appendChild(sec);
     }
   }
@@ -1488,8 +1502,28 @@ Consistency matters more than perfection when building a daily habit.`;
   function deleteActiveNote() {
     const note = getActiveNote();
     if (!note) return;
+    if (confirmDeleteModal) {
+      if (note.deleted) {
+        confirmDeleteTitle.textContent = '确定要彻底删除这条备忘录吗？';
+        confirmDeleteDesc.textContent = '彻底删除后将无法恢复。';
+        confirmDeleteBtn.textContent = '永久删除';
+      } else {
+        confirmDeleteTitle.textContent = '确定要删除这条备忘录吗？';
+        confirmDeleteDesc.textContent = '删除后会移入「最近删除」，可随时恢复。';
+        confirmDeleteBtn.textContent = '确认删除';
+      }
+      openModal(confirmDeleteModal);
+      return;
+    }
+    if (!window.confirm(note.deleted ? '彻底删除后将无法恢复，确认永久删除？' : '确定要删除这条备忘录吗？')) return;
+    performDeleteActiveNote();
+  }
+
+  function performDeleteActiveNote() {
+    const note = getActiveNote();
+    if (!note) return;
+    closeAllModals();
     if (note.deleted) {
-      if (!window.confirm('彻底删除后将无法恢复，确认永久删除？')) return;
       state.notes = state.notes.filter((n) => n.id !== note.id);
     } else {
       note.deleted = true;
@@ -1831,6 +1865,8 @@ Consistency matters more than perfection when building a daily habit.`;
   });
   if (dictModeBtn) dictModeBtn.addEventListener('click', toggleDictMode);
   if (modalDictModeBtn) modalDictModeBtn.addEventListener('click', toggleDictMode);
+  if (cancelDeleteBtn) cancelDeleteBtn.addEventListener('click', closeAllModals);
+  if (confirmDeleteBtn) confirmDeleteBtn.addEventListener('click', performDeleteActiveNote);
   closeWordModalBtn.addEventListener('click', closeWordModal);
   closeVocabModalBtn.addEventListener('click', closeAllModals);
 
