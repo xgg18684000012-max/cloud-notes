@@ -258,20 +258,20 @@ async function fetchGeminiWord(word, apiKey) {
 
   const candidates = [
     {
-      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     },
     {
-      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     },
     {
-      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      headers: { 'Content-Type': 'application/json' },
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     },
     {
-      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
-      headers: { 'Content-Type': 'application/json' },
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     },
   ];
 
@@ -289,7 +289,9 @@ async function fetchGeminiWord(word, apiKey) {
         continue;
       }
       const data = await resp.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts.find((p) => p?.text && !p?.thought) || parts.find((p) => p?.text);
+      const rawText = textPart?.text || '';
       const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
       const parsed = JSON.parse(cleaned);
       return {
