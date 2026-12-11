@@ -179,46 +179,48 @@ async function fetchYoudao(word) {
 
 async function fetchGeminiWord(word, apiKey) {
   const prompt = [
-    `你是专业的英语词汇学习专家。请为英文单词 "${word}" 生成简洁精准的中文解析，严格遵守以下数量与字数区间（宁缺毋滥，绝不硬凑）：`,
-    '1. tags: 仅列出真实命中的考试考纲标签（如 "四级","六级","考研","雅思","托福"），最多4个，无则空数组。',
-    '2. phonetic: 美式或英式音标（如 "/ˈæp.əl/"）。',
-    '3. coreMeaning: 30-60字，1-2句大白话直击这个词最本质的核心画面与逻辑，不绕弯子。',
-    '4. meanings: 1-4条最高频的词性+中文释义（如 "v. 预测；预言"），舍弃冷门僻义。',
-    '5. etymology: 40-80字，优先拆解词根词缀；无明显词根则给简短助记，禁止长篇编故事。',
-    '6. collocations: 3-5个最常用地道的固定搭配或短语（{en, zh}），中文简洁。',
-    '7. synonyms: 2-3个最常考或最易混淆的近义词/形近词（{word, diff}），diff用15-30字点破核心差异；无合适词则空数组。',
-    '8. examples: 2-3句自然地道的日常/职场/外刊双语例句（{en, zh}），尽量覆盖不同常用义项。',
-    '9. wordFamily: 2-5个常见同根词/词性变形（{word, pos, zh}），无则空数组。',
+    `你是专业的英语词汇学习专家。请为英文单词 "${word}" 生成中文深度解析，严格按以下 5 个板块输出（简洁精炼、层次分明，不要考纲标签）：`,
+    '1. phonetic: 常见美式或英式音标（如 "/kəˈlæps/"）。',
+    '2. meanings: 1-4条最高频的词性+中文释义（如 "v. 坍塌；崩溃；晕倒"），放最前面，舍弃冷门僻义。',
+    '3. scenario（场景解释，重点板块，模仿有道AI词典的层次感）:',
+    '   - title: 简短吸睛的小标题（6-12字，如“一个词，两种‘塌’”）。',
+    '   - intro: 1-2句大白话点出这个词最核心的画面与底层逻辑。',
+    '   - bullets: 2-4条分维度具体使用场景，每条包含 label（2-5字小标签，如“物理塌”“抽象垮”“人垮掉”）和 desc（15-35字说明适用对象与强调重点）。',
+    '   - closing: 1句点睛收尾，自然点出它和最常见近义词的程度/语气差异（如“它比 fall 更彻底……”）；若无明显近义词对比，则总结一句最核心的使用提醒。',
+    '4. examples: 2-3句自然地道的日常/职场/外刊双语例句（{en, zh}），覆盖不同常用义项。',
+    '5. collocations: 3-5个最常用、地道的固定搭配或短语（{en, zh}），中文简洁。',
+    '6. etymology: 1-2句精炼的词根词缀拆解或记忆法（35-70字），不长篇编故事。',
   ].join('\n');
 
   const payload = {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: {
-      temperature: 0.3,
+      temperature: 0.35,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
         properties: {
-          tags: { type: 'ARRAY', items: { type: 'STRING' } },
           phonetic: { type: 'STRING' },
-          coreMeaning: { type: 'STRING' },
           meanings: { type: 'ARRAY', items: { type: 'STRING' } },
-          etymology: { type: 'STRING' },
-          collocations: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: { en: { type: 'STRING' }, zh: { type: 'STRING' } },
-              required: ['en', 'zh'],
+          scenario: {
+            type: 'OBJECT',
+            properties: {
+              title: { type: 'STRING' },
+              intro: { type: 'STRING' },
+              bullets: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    label: { type: 'STRING' },
+                    desc: { type: 'STRING' },
+                  },
+                  required: ['label', 'desc'],
+                },
+              },
+              closing: { type: 'STRING' },
             },
-          },
-          synonyms: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: { word: { type: 'STRING' }, diff: { type: 'STRING' } },
-              required: ['word', 'diff'],
-            },
+            required: ['title', 'intro', 'bullets', 'closing'],
           },
           examples: {
             type: 'ARRAY',
@@ -228,30 +230,17 @@ async function fetchGeminiWord(word, apiKey) {
               required: ['en', 'zh'],
             },
           },
-          wordFamily: {
+          collocations: {
             type: 'ARRAY',
             items: {
               type: 'OBJECT',
-              properties: {
-                word: { type: 'STRING' },
-                pos: { type: 'STRING' },
-                zh: { type: 'STRING' },
-              },
-              required: ['word', 'pos', 'zh'],
+              properties: { en: { type: 'STRING' }, zh: { type: 'STRING' } },
+              required: ['en', 'zh'],
             },
           },
+          etymology: { type: 'STRING' },
         },
-        required: [
-          'tags',
-          'phonetic',
-          'coreMeaning',
-          'meanings',
-          'etymology',
-          'collocations',
-          'synonyms',
-          'examples',
-          'wordFamily',
-        ],
+        required: ['phonetic', 'meanings', 'scenario', 'examples', 'collocations', 'etymology'],
       },
     },
   };
@@ -294,16 +283,20 @@ async function fetchGeminiWord(word, apiKey) {
       const rawText = textPart?.text || '';
       const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
       const parsed = JSON.parse(cleaned);
+      const sc = parsed.scenario || {};
       return {
-        tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 4) : [],
+        version: 2,
         phonetic: String(parsed.phonetic || '').trim(),
-        coreMeaning: String(parsed.coreMeaning || '').trim(),
         meanings: Array.isArray(parsed.meanings) ? parsed.meanings.slice(0, 4) : [],
-        etymology: String(parsed.etymology || '').trim(),
-        collocations: Array.isArray(parsed.collocations) ? parsed.collocations.slice(0, 5) : [],
-        synonyms: Array.isArray(parsed.synonyms) ? parsed.synonyms.slice(0, 3) : [],
+        scenario: {
+          title: String(sc.title || '场景解释').trim(),
+          intro: String(sc.intro || '').trim(),
+          bullets: Array.isArray(sc.bullets) ? sc.bullets.slice(0, 4) : [],
+          closing: String(sc.closing || '').trim(),
+        },
         examples: Array.isArray(parsed.examples) ? parsed.examples.slice(0, 3) : [],
-        wordFamily: Array.isArray(parsed.wordFamily) ? parsed.wordFamily.slice(0, 5) : [],
+        collocations: Array.isArray(parsed.collocations) ? parsed.collocations.slice(0, 5) : [],
+        etymology: String(parsed.etymology || '').trim(),
       };
     } catch (e) {
       lastErr = String(e?.message || e);
@@ -418,7 +411,7 @@ export async function onRequest(context) {
       hit = await db.prepare('SELECT * FROM vocab WHERE word_key = ?').bind(key).first();
       if (hit && hit.ai_json && !forceRefresh) {
         const ai = safeJsonParse(hit.ai_json, null);
-        if (ai) {
+        if (ai && ai.version === 2) {
           return jsonResponse({
             cached: true,
             ai,
