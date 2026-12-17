@@ -55,7 +55,7 @@ async function readAllFromDB(db) {
   const [foldersRes, notesRes, vocabRes] = await Promise.all([
     db.prepare('SELECT id, name, updated_at FROM folders').all(),
     db.prepare('SELECT id, folder_id, content, pinned, deleted, created_at, updated_at FROM notes').all(),
-    db.prepare('SELECT word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, ai_json, full_fetched, created_at, query_count, updated_at FROM vocab').all(),
+    db.prepare("SELECT word_key, word, phonetic, meanings_json, CASE WHEN ai_json != '' THEN 1 ELSE 0 END AS has_ai, full_fetched, created_at, query_count, updated_at FROM vocab").all(),
   ]);
 
   const folders = (foldersRes.results || []).map((r) => ({
@@ -80,10 +80,7 @@ async function readAllFromDB(db) {
       word: r.word,
       phonetic: r.phonetic || '',
       meanings: safeJsonParse(r.meanings_json, []),
-      examples: safeJsonParse(r.examples_json, []),
-      phrases: safeJsonParse(r.phrases_json, []),
-      wordForms: safeJsonParse(r.word_forms_json, []),
-      ai: r.ai_json ? safeJsonParse(r.ai_json, null) : null,
+      hasAi: Boolean(r.has_ai),
       fullFetched: Boolean(r.full_fetched),
       createdAt: r.created_at || r.updated_at,
       queryCount: r.query_count || 1,
@@ -248,6 +245,10 @@ async function fetchGeminiWord(word, apiKey) {
   const candidates = [
     {
       url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    },
+    {
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     },
     {
@@ -459,6 +460,86 @@ export async function onRequest(context) {
     }
   }
 
+  // 2.8 严谨直译接口（支持纯文本长段 & 截图多模态，默认 SSE 流式输出）
+  if (subPath === 'translate' && request.method === 'POST') {
+    const apiKey = (env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return jsonResponse({ error: 'missing_api_key' }, 500);
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const text = String(body.text || '').trim();
+    const imageBase64 = String(body.imageBase64 || '').trim();
+    const mimeType = String(body.mimeType || 'image/jpeg').trim();
+    const useStream = body.stream !== false;
+
+    if (!text && !imageBase64) {
+      return jsonResponse({ error: 'empty_input' }, 400);
+    }
+
+    const instruction =
+      '你是专业严谨的英译中翻译专家。请严格按照字面意思与原文逻辑，将内容准确翻译成自然通顺的简体中文。' +
+      '只输出最终中文译文，严禁添加任何解释、注释、标题、音标、原文重复、引号或客套话。如内容包含多段，保持原有分段。';
+
+    const parts = [];
+    if (imageBase64) {
+      parts.push({
+        text: text
+          ? `${instruction}\n请先识别图片中的英文内容并翻译（补充说明：${text}）：`
+          : `${instruction}\n请直接识别图片中的所有英文内容并翻译成中文：`,
+      });
+      parts.push({ inlineData: { mimeType, data: imageBase64 } });
+    } else {
+      parts.push({ text: `${instruction}\n\n原文：\n${text}` });
+    }
+
+    const payload = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        temperature: 0.15,
+      },
+    };
+
+    const models = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+    const suffix = useStream ? ':streamGenerateContent?alt=sse' : ':generateContent';
+    let lastErr = 'translate_failed';
+
+    for (const model of models) {
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}${suffix}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify(payload),
+          }
+        );
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => '');
+          lastErr = `HTTP ${resp.status}: ${errText.slice(0, 180)}`;
+          continue;
+        }
+        if (useStream) {
+          return new Response(resp.body, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-store',
+            },
+          });
+        }
+        const data = await resp.json();
+        const outParts = data?.candidates?.[0]?.content?.parts || [];
+        const translation = outParts.filter((p) => p?.text && !p?.thought).map((p) => p.text).join('').trim();
+        return jsonResponse({ translation });
+      } catch (e) {
+        lastErr = String(e?.message || e);
+      }
+    }
+
+    return jsonResponse({ error: 'translate_failed', detail: lastErr }, 502);
+  }
+
   // 3. 备忘录双向同步
   if (subPath === 'sync') {
     if (!db) {
@@ -521,11 +602,11 @@ export async function onRequest(context) {
               `INSERT INTO vocab (word_key, word, phonetic, meanings_json, examples_json, phrases_json, word_forms_json, ai_json, full_fetched, created_at, query_count, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(word_key) DO UPDATE SET
-                 phonetic=CASE WHEN excluded.full_fetched = 1 THEN excluded.phonetic ELSE vocab.phonetic END,
-                 meanings_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.meanings_json ELSE vocab.meanings_json END,
-                 examples_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.examples_json ELSE vocab.examples_json END,
-                 phrases_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.phrases_json ELSE vocab.phrases_json END,
-                 word_forms_json=CASE WHEN excluded.full_fetched = 1 THEN excluded.word_forms_json ELSE vocab.word_forms_json END,
+                 phonetic=CASE WHEN excluded.phonetic != '' THEN excluded.phonetic ELSE vocab.phonetic END,
+                 meanings_json=CASE WHEN excluded.meanings_json != '[]' THEN excluded.meanings_json ELSE vocab.meanings_json END,
+                 examples_json=CASE WHEN excluded.examples_json != '[]' THEN excluded.examples_json ELSE vocab.examples_json END,
+                 phrases_json=CASE WHEN excluded.phrases_json != '[]' THEN excluded.phrases_json ELSE vocab.phrases_json END,
+                 word_forms_json=CASE WHEN excluded.word_forms_json != '[]' THEN excluded.word_forms_json ELSE vocab.word_forms_json END,
                  ai_json=CASE WHEN excluded.ai_json != '' THEN excluded.ai_json ELSE vocab.ai_json END,
                  full_fetched=MAX(vocab.full_fetched, excluded.full_fetched),
                  created_at=CASE WHEN vocab.created_at > 0 THEN vocab.created_at ELSE excluded.created_at END,
