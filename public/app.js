@@ -197,12 +197,31 @@ Consistency matters more than perfection when building a daily habit.`;
       .join('\n');
   }
 
+  function buildSlimVocab(vocabObj) {
+    const slim = {};
+    if (!vocabObj || typeof vocabObj !== 'object') return slim;
+    for (const [k, v] of Object.entries(vocabObj)) {
+      if (!v || !v.word) continue;
+      slim[k] = {
+        word: v.word,
+        phonetic: v.phonetic || '',
+        meanings: Array.isArray(v.meanings) ? v.meanings : [],
+        hasAi: Boolean(v.hasAi || (v.ai && v.ai.version === 2)),
+        fullFetched: Boolean(v.fullFetched),
+        createdAt: v.createdAt || v.updatedAt || Date.now(),
+        queryCount: Number(v.queryCount || 1),
+        updatedAt: v.updatedAt || Date.now(),
+      };
+    }
+    return slim;
+  }
+
   function saveLocalState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         folders: state.folders,
         notes: state.notes,
-        vocab: state.vocab,
+        vocab: buildSlimVocab(state.vocab),
       }));
     } catch (_) {}
   }
@@ -310,7 +329,7 @@ Consistency matters more than perfection when building a daily habit.`;
         body: JSON.stringify({
           folders: state.folders,
           notes: state.notes,
-          vocab: state.vocab,
+          vocab: buildSlimVocab(state.vocab),
         }),
       });
       if (resp.ok) {
@@ -391,7 +410,10 @@ Consistency matters more than perfection when building a daily habit.`;
           (rv.fullFetched && !lv.fullFetched) ||
           (rv.ai && (!lv.ai || (rv.ai.version === 2 && lv.ai.version !== 2)))
         ) {
-          const useRemoteContent = !lv || rv.fullFetched || !lv.fullFetched;
+          const rvMeanings = Array.isArray(rv.meanings) && rv.meanings.length > 0 ? rv.meanings : (lv?.meanings || []);
+          const rvExamples = Array.isArray(rv.examples) && rv.examples.length > 0 ? rv.examples : (lv?.examples || []);
+          const rvPhrases = Array.isArray(rv.phrases) && rv.phrases.length > 0 ? rv.phrases : (lv?.phrases || []);
+          const rvWordForms = Array.isArray(rv.wordForms) && rv.wordForms.length > 0 ? rv.wordForms : (lv?.wordForms || []);
           const mergedAi =
             rv.ai && rv.ai.version === 2
               ? rv.ai
@@ -401,10 +423,12 @@ Consistency matters more than perfection when building a daily habit.`;
           state.vocab[k] = {
             ...(lv || {}),
             ...rv,
-            meanings: useRemoteContent ? (rv.meanings || []) : (lv.meanings || []),
-            examples: useRemoteContent ? (rv.examples || []) : (lv.examples || []),
-            phrases: useRemoteContent ? (rv.phrases || []) : (lv.phrases || []),
-            wordForms: useRemoteContent ? (rv.wordForms || []) : (lv.wordForms || []),
+            phonetic: rv.phonetic || lv?.phonetic || '',
+            meanings: rvMeanings,
+            examples: rvExamples,
+            phrases: rvPhrases,
+            wordForms: rvWordForms,
+            hasAi: Boolean(rv.hasAi || lv?.hasAi || mergedAi),
             ai: mergedAi,
             fullFetched: Boolean(rv.fullFetched || lv?.fullFetched),
             createdAt: lv?.createdAt || rv.createdAt || rv.updatedAt || Date.now(),
@@ -1011,9 +1035,14 @@ Consistency matters more than perfection when building a daily habit.`;
     if (modalPhrases) modalPhrases.innerHTML = '';
     modalExamples.innerHTML = '';
 
-    // 1. 先查本地缓存词库（零等待；旧词若尚未补全则在后台自动向有道补全）
+    // 1. 先查本地缓存词库（仅当内存已有完整详情时零等待；瘦身后的目录会自动去后端补全）
     const cached = state.vocab[key];
-    if (cached && (cached.fullFetched || (cached.meanings && cached.meanings.length > 0 && cached.examples && cached.examples.length > 0))) {
+    const hasClassicDetails = Boolean(
+      cached &&
+      cached.meanings && cached.meanings.length > 0 &&
+      ((cached.examples && cached.examples.length > 0) || (cached.phrases && cached.phrases.length > 0))
+    );
+    if (hasClassicDetails) {
       if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
       if (countQuery) {
         cached.queryCount = (cached.queryCount || 1) + 1;
@@ -1063,6 +1092,7 @@ Consistency matters more than perfection when building a daily habit.`;
   }
 
   async function lookupWordAI(clean, key, countQuery) {
+    // 1. 优先命中当前页面内存缓存
     const cached = state.vocab[key];
     if (cached && cached.ai && cached.ai.version === 2) {
       if (!cached.createdAt) cached.createdAt = cached.updatedAt || Date.now();
@@ -1075,6 +1105,34 @@ Consistency matters more than perfection when building a daily habit.`;
       return;
     }
 
+    // 2. 查询本地 IndexedDB 离线大词典（0 延迟、无需联网）
+    if (window.OfflineDict) {
+      const offlineAi = await window.OfflineDict.get(key);
+      if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() !== key || dictMode !== 'ai') return;
+      if (offlineAi && offlineAi.version === 2) {
+        const now = Date.now();
+        const existing = state.vocab[key];
+        const entry = {
+          ...(existing || {}),
+          word: existing?.word || clean,
+          phonetic: existing?.phonetic || offlineAi.phonetic || '',
+          meanings: existing?.meanings?.length ? existing.meanings : (offlineAi.meanings || ['暂无中文释义']),
+          hasAi: true,
+          ai: offlineAi,
+          fullFetched: Boolean(existing?.fullFetched),
+          queryCount: existing ? (countQuery ? (existing.queryCount || 1) + 1 : (existing.queryCount || 1)) : 1,
+          createdAt: existing?.createdAt || now,
+          updatedAt: now,
+        };
+        state.vocab[key] = entry;
+        vocabCount.textContent = String(Object.keys(state.vocab).length);
+        renderAiResult(offlineAi, entry.phonetic, '离线词典', clean);
+        if (!existing || countQuery) schedulePushSync();
+        return;
+      }
+    }
+
+    // 3. 兜底请求云端 /api/word-ai（超纲词实时调 Gemini，并顺手写入 IndexedDB）
     try {
       const resp = await apiFetch(`/api/word-ai?word=${encodeURIComponent(clean)}`, { method: 'GET' });
       const data = await resp.json();
@@ -1090,6 +1148,7 @@ Consistency matters more than perfection when building a daily habit.`;
           examples: existing?.examples?.length ? existing.examples : (data.ai.examples || []),
           phrases: existing?.phrases || [],
           wordForms: existing?.wordForms || [],
+          hasAi: true,
           ai: data.ai,
           fullFetched: Boolean(existing?.fullFetched),
           queryCount: existing ? (countQuery ? (existing.queryCount || 1) + 1 : (existing.queryCount || 1)) : 1,
@@ -1098,6 +1157,9 @@ Consistency matters more than perfection when building a daily habit.`;
         };
         state.vocab[key] = entry;
         vocabCount.textContent = String(Object.keys(state.vocab).length);
+        if (window.OfflineDict) {
+          window.OfflineDict.put(key, data.ai);
+        }
         renderAiResult(data.ai, entry.phonetic, data.cached ? 'AI 云端缓存' : 'Gemini AI', clean);
         schedulePushSync();
       } else {
@@ -1105,7 +1167,7 @@ Consistency matters more than perfection when building a daily habit.`;
       }
     } catch (_) {
       if (state.wordStack[state.wordStack.length - 1]?.toLowerCase() === key && dictMode === 'ai') {
-        renderAiError('AI 请求失败，请检查网络或切换网易经典模式');
+        renderAiError('当前离线且该词不在离线词库中，请联网后重试');
       }
     }
   }
@@ -1906,6 +1968,18 @@ Consistency matters more than perfection when building a daily habit.`;
   loadLocalState();
   renderAll(false);
   pullFromServer(true);
+  if (window.OfflineDict) {
+    window.OfflineDict.syncBundleIfNeeded((stage, done, total) => {
+      if (stage === 'downloading') {
+        setSyncUI('syncing', `后台下载离线词典 (${total} 词)...`);
+      } else if (stage === 'importing') {
+        const pct = total ? Math.round((done / total) * 100) : 0;
+        setSyncUI('syncing', `正在写入离线词典 ${pct}%...`);
+      } else if (stage === 'done') {
+        setSyncUI('synced', `离线词典已就绪 (${total} 词)`);
+      }
+    });
+  }
   setInterval(() => {
     if (document.visibilityState === 'visible') pullFromServer(false);
   }, 8000);
