@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-notes-v6';
+const CACHE_NAME = 'cloud-notes-v7';
 const ASSETS = ['/', '/index.html', '/styles.css', '/offline-dict.js', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -17,6 +17,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname === '/dict_bundle.json' || url.pathname === '/dict_version.json') return;
   event.respondWith(

@@ -921,8 +921,11 @@ Consistency matters more than perfection when building a daily habit.`;
     });
   }
 
-  function speakEnglishWord(word) {
-    if (!('speechSynthesis' in window) || !word) return;
+  let wordSpeakSeq = 0;
+  let activeWordAudio = null;
+
+  function speakWordFallback(word, seq) {
+    if (seq !== wordSpeakSeq || !('speechSynthesis' in window) || !word) return;
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(word);
@@ -930,6 +933,41 @@ Consistency matters more than perfection when building a daily habit.`;
       u.rate = 0.95;
       window.speechSynthesis.speak(u);
     } catch (_) {}
+  }
+
+  function speakEnglishWord(word) {
+    const clean = String(word || '').trim();
+    if (!clean) return;
+    const seq = ++wordSpeakSeq;
+    if (activeWordAudio) {
+      try { activeWordAudio.pause(); } catch (_) {}
+      activeWordAudio = null;
+    }
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+
+    try {
+      const audio = new Audio(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=2`);
+      activeWordAudio = audio;
+      let fellBack = false;
+      const onFail = () => {
+        if (fellBack || seq !== wordSpeakSeq) return;
+        fellBack = true;
+        if (activeWordAudio === audio) activeWordAudio = null;
+        speakWordFallback(clean, seq);
+      };
+      audio.onerror = onFail;
+      audio.onended = () => {
+        if (activeWordAudio === audio) activeWordAudio = null;
+      };
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(onFail);
+      }
+    } catch (_) {
+      speakWordFallback(clean, seq);
+    }
   }
 
   let returnToVocabOnWordClose = false;
