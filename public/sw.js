@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-notes-v7';
+const CACHE_NAME = 'cloud-notes-v8';
 const ASSETS = ['/', '/index.html', '/styles.css', '/offline-dict.js', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

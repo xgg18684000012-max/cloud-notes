@@ -308,13 +308,45 @@ Consistency matters more than perfection when building a daily habit.`;
     }
   }
 
+  const syncedVersions = {
+    initialized: false,
+    folders: Object.create(null),
+    notes: Object.create(null),
+    vocab: Object.create(null),
+  };
+
+  function vocabVersionSig(v) {
+    if (!v) return '';
+    return `${Number(v.updatedAt || 0)}:${Number(v.queryCount || 1)}:${v.fullFetched ? 1 : 0}:${v.hasAi || v.ai ? 1 : 0}`;
+  }
+
+  function recordSyncedSnapshot(remote) {
+    if (!remote) return;
+    syncedVersions.initialized = true;
+    if (Array.isArray(remote.folders)) {
+      for (const f of remote.folders) {
+        if (f?.id) syncedVersions.folders[f.id] = Number(f.updatedAt || 0);
+      }
+    }
+    if (Array.isArray(remote.notes)) {
+      for (const n of remote.notes) {
+        if (n?.id) syncedVersions.notes[n.id] = Number(n.updatedAt || 0);
+      }
+    }
+    if (remote.vocab && typeof remote.vocab === 'object') {
+      for (const [k, v] of Object.entries(remote.vocab)) {
+        syncedVersions.vocab[k] = vocabVersionSig(v);
+      }
+    }
+  }
+
   function schedulePushSync() {
     saveLocalState();
     setSyncUI('syncing', '正在同步...');
     clearTimeout(state.syncTimer);
     state.syncTimer = setTimeout(() => {
       pushToServer();
-    }, 450);
+    }, 1500);
   }
 
   async function pushToServer() {
@@ -322,14 +354,37 @@ Consistency matters more than perfection when building a daily habit.`;
       setSyncUI('offline', '离线模式（联网后自动同步）');
       return;
     }
+
+    const dirtyFolders = syncedVersions.initialized
+      ? state.folders.filter((f) => Number(f.updatedAt || 0) > (syncedVersions.folders[f.id] || 0))
+      : state.folders;
+    const dirtyNotes = syncedVersions.initialized
+      ? state.notes.filter((n) => Number(n.updatedAt || 0) > (syncedVersions.notes[n.id] || 0))
+      : state.notes;
+
+    const slimAllVocab = buildSlimVocab(state.vocab);
+    const dirtyVocab = {};
+    let dirtyVocabCount = 0;
+    for (const [k, v] of Object.entries(slimAllVocab)) {
+      if (!syncedVersions.initialized || vocabVersionSig(v) !== syncedVersions.vocab[k]) {
+        dirtyVocab[k] = v;
+        dirtyVocabCount++;
+      }
+    }
+
+    if (syncedVersions.initialized && dirtyFolders.length === 0 && dirtyNotes.length === 0 && dirtyVocabCount === 0) {
+      setSyncUI('synced', `已同步 · ${formatRelativeTime(Date.now())}`);
+      return;
+    }
+
     state.isSyncing = true;
     try {
       const resp = await apiFetch('/api/sync', {
         method: 'POST',
         body: JSON.stringify({
-          folders: state.folders,
-          notes: state.notes,
-          vocab: buildSlimVocab(state.vocab),
+          folders: dirtyFolders,
+          notes: dirtyNotes,
+          vocab: dirtyVocab,
         }),
       });
       if (resp.ok) {
@@ -440,6 +495,7 @@ Consistency matters more than perfection when building a daily habit.`;
       }
     }
 
+    recordSyncedSnapshot(remote);
     if (changed) saveLocalState();
     return changed;
   }
