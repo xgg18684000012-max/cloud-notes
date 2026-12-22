@@ -17,7 +17,10 @@ function checkAuth(request, env) {
   return token === requiredPwd;
 }
 
+let schemaEnsured = false;
+
 async function ensureSchema(db) {
+  if (schemaEnsured) return;
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS folders (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, updated_at INTEGER NOT NULL
@@ -49,6 +52,7 @@ async function ensureSchema(db) {
       await db.prepare(sql).run();
     } catch (_) {}
   }
+  schemaEnsured = true;
 }
 
 async function readAllFromDB(db) {
@@ -561,7 +565,7 @@ export async function onRequest(context) {
           db.prepare(
             `INSERT INTO folders (id, name, updated_at) VALUES (?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at
-             WHERE excluded.updated_at >= folders.updated_at`
+             WHERE excluded.updated_at > folders.updated_at`
           ).bind(f.id, f.name, Number(f.updatedAt || Date.now()))
         );
       }
@@ -578,7 +582,7 @@ export async function onRequest(context) {
                pinned=excluded.pinned,
                deleted=excluded.deleted,
                updated_at=excluded.updated_at
-             WHERE excluded.updated_at >= notes.updated_at`
+             WHERE excluded.updated_at > notes.updated_at`
           ).bind(
             n.id,
             n.folderId || 'default',
@@ -611,7 +615,13 @@ export async function onRequest(context) {
                  full_fetched=MAX(vocab.full_fetched, excluded.full_fetched),
                  created_at=CASE WHEN vocab.created_at > 0 THEN vocab.created_at ELSE excluded.created_at END,
                  query_count=MAX(vocab.query_count, excluded.query_count),
-                 updated_at=MAX(vocab.updated_at, excluded.updated_at)`
+                 updated_at=MAX(vocab.updated_at, excluded.updated_at)
+               WHERE excluded.updated_at > vocab.updated_at
+                  OR excluded.query_count > vocab.query_count
+                  OR excluded.full_fetched > vocab.full_fetched
+                  OR (excluded.ai_json != '' AND vocab.ai_json = '')
+                  OR (excluded.phonetic != '' AND vocab.phonetic = '')
+                  OR (excluded.meanings_json != '[]' AND vocab.meanings_json = '[]')`
             ).bind(
               k.toLowerCase(),
               v.word,
