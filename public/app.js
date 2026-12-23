@@ -627,6 +627,100 @@ Consistency matters more than perfection when building a daily habit.`;
   }
 
   const CHECKMARK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#f2c037"></circle><path d="M6.8 12.6L10.3 16.1L17.4 8.2" fill="none" stroke="#000000" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+  const COPY_GREEN_CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.8 12.6L10.3 16.1L17.4 8.2" fill="none" stroke="#34c759" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+
+  const todoCircleTimers = new WeakMap();
+  const pendingSinkTimers = new Set();
+
+  function clearPendingSinkTimers() {
+    for (const id of pendingSinkTimers) {
+      clearTimeout(id);
+    }
+    pendingSinkTimers.clear();
+  }
+
+  function copyLineTextToClipboard(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return false;
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(clean).catch(() => {
+        fallbackCopyText(clean);
+      });
+      return true;
+    }
+    return fallbackCopyText(clean);
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus({ preventScroll: true });
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function handleTodoCircleClick(circle, idx, isChecked, noteId) {
+    if (circle.dataset.sinkPending === '1') return;
+
+    const note = getActiveNote();
+    if (!note || note.deleted || note.id !== noteId) return;
+    const lines = parseLines(note.content);
+    const currentLine = lines[idx];
+    if (!currentLine || currentLine.type !== 'todo') return;
+
+    const prev = todoCircleTimers.get(circle);
+    if (prev && Date.now() - prev.firstClickAt <= 2000) {
+      // 2 秒内第 2 次点击：立刻切换为黄色实心圆勾（或取消完成），原地停顿 1 秒后再沉底移动
+      clearTimeout(prev.resetTimer);
+      todoCircleTimers.delete(circle);
+      circle.dataset.sinkPending = '1';
+      circle.classList.remove('copy-armed');
+
+      const willCheck = !currentLine.checked;
+      circle.classList.toggle('checked', willCheck);
+      circle.innerHTML = willCheck ? CHECKMARK_SVG : '';
+
+      const sinkTimer = setTimeout(() => {
+        pendingSinkTimers.delete(sinkTimer);
+        const latestNote = getActiveNote();
+        if (!latestNote || latestNote.id !== noteId || latestNote.deleted) return;
+        toggleTodoCheckedWithAutoSink(idx);
+      }, 1000);
+      pendingSinkTimers.add(sinkTimer);
+      return;
+    }
+
+    // 第 1 次点击：0 毫秒立刻复制文本，并在圈圈内显示绿色小钩（持续 2 秒）
+    copyLineTextToClipboard(currentLine.text);
+
+    if (prev) clearTimeout(prev.resetTimer);
+    circle.classList.add('copy-armed');
+    circle.innerHTML = COPY_GREEN_CHECK_SVG;
+
+    const resetTimer = setTimeout(() => {
+      todoCircleTimers.delete(circle);
+      if (circle.dataset.sinkPending === '1') return;
+      circle.classList.remove('copy-armed');
+      circle.classList.toggle('checked', isChecked);
+      circle.innerHTML = isChecked ? CHECKMARK_SVG : '';
+    }, 2000);
+
+    todoCircleTimers.set(circle, { firstClickAt: Date.now(), resetTimer });
+  }
 
   function isMobileViewport() {
     return window.matchMedia('(max-width: 820px)').matches;
@@ -638,6 +732,7 @@ Consistency matters more than perfection when building a daily habit.`;
 
   // ---------------- 编辑器渲染（行式纯文本 + 圆圈待办打勾沉底） ----------------
   function renderEditor(focusLineIdx = null, caretAtEnd = true, movedLineIdx = null) {
+    clearPendingSinkTimers();
     const note = getActiveNote();
     const hasNote = Boolean(note);
 
@@ -690,13 +785,13 @@ Consistency matters more than perfection when building a daily habit.`;
         const circle = document.createElement('button');
         circle.type = 'button';
         circle.className = `todo-circle${line.checked ? ' checked' : ''}`;
-        circle.ariaLabel = line.checked ? '取消完成' : '标记完成';
+        circle.ariaLabel = line.checked ? '单击复制，2秒内再点取消完成' : '单击复制，2秒内再点标记完成';
         if (line.checked) circle.innerHTML = CHECKMARK_SVG;
         circle.addEventListener('mousedown', (e) => e.preventDefault());
         circle.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          toggleTodoCheckedWithAutoSink(idx);
+          handleTodoCircleClick(circle, idx, line.checked, note.id);
         });
         row.appendChild(circle);
       }
@@ -955,15 +1050,16 @@ Consistency matters more than perfection when building a daily habit.`;
       }
 
       if (line.type === 'todo') {
+        const activeNote = getActiveNote();
         const circle = document.createElement('button');
         circle.type = 'button';
         circle.className = `todo-circle${line.checked ? ' checked' : ''}`;
-        circle.ariaLabel = line.checked ? '取消完成' : '标记完成';
+        circle.ariaLabel = line.checked ? '单击复制，2秒内再点取消完成' : '单击复制，2秒内再点标记完成';
         if (line.checked) circle.innerHTML = CHECKMARK_SVG;
         circle.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          toggleTodoCheckedWithAutoSink(idx);
+          if (activeNote) handleTodoCircleClick(circle, idx, line.checked, activeNote.id);
         });
         row.appendChild(circle);
       }

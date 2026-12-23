@@ -556,11 +556,12 @@ html, body {
   background: transparent;
   flex-shrink: 0;
   cursor: pointer;
+  touch-action: manipulation;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .todo-circle:hover {
@@ -570,6 +571,12 @@ html, body {
 .todo-circle.checked {
   border: none;
   background: transparent;
+}
+
+.todo-circle.copy-armed {
+  border: 1.5px solid #34c759;
+  background: rgba(52, 199, 89, 0.14);
+  transform: scale(1.06);
 }
 
 .todo-circle svg {
